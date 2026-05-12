@@ -20,6 +20,8 @@ from smith_acp.state import (
     StateStore,
     WatchdogConfig,
 )
+from smith_acp.watchdog.cancellation_registry import CancellationRegistry
+from smith_acp.watchdog.cancelled_by_operator_error import CancelledByOperatorError
 from smith_acp.watchdog.dispatch import Dispatch
 from smith_acp.watchdog.escalate import Escalate
 from smith_acp.watchdog.policy import (
@@ -40,10 +42,12 @@ class Dispatcher:
         config: WatchdogConfig,
         store: StateStore,
         spawner: WorkerSpawner,
+        cancellation_registry: CancellationRegistry | None = None,
     ) -> None:
         self._config = config
         self._store = store
         self._spawner = spawner
+        self._cancellation_registry = cancellation_registry
 
     @property
     def store(self) -> StateStore:
@@ -52,6 +56,12 @@ class Dispatcher:
 
     async def run_implement(self, *, ticket_key: str) -> ImplementTicketOutcome:
         """Operator-driven impl dispatch."""
+        if (
+            self._cancellation_registry is not None
+            and self._cancellation_registry.is_pending(subject=ticket_key)
+        ):
+            self._cancellation_registry.clear(subject=ticket_key)
+            raise CancelledByOperatorError(subject=ticket_key)
         decision = evaluate_jira_candidates(
             candidates=[ticket_key],
             active=self._store.load_active_smiths(),
@@ -69,6 +79,13 @@ class Dispatcher:
 
     async def run_fix_pr(self, *, pr_number: int, branch: str) -> FixerOutcome:
         """Operator-driven fixer dispatch."""
+        subject = str(pr_number)
+        if (
+            self._cancellation_registry is not None
+            and self._cancellation_registry.is_pending(subject=subject)
+        ):
+            self._cancellation_registry.clear(subject=subject)
+            raise CancelledByOperatorError(subject=subject)
         decision = evaluate_pr_comments(
             pr_number=pr_number,
             branch=branch,

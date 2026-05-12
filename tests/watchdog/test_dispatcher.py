@@ -137,6 +137,115 @@ class TestDispatcherFixerFlow:
         assert rounds.augment_trigger_count == 1   # continuing → +1
 
 
+class TestDispatcherCancellation:
+    @pytest.mark.asyncio
+    async def test_refuses_when_cancellation_pending_impl(
+        self,
+        target_repo: Path,
+        config: WatchdogConfig,
+    ) -> None:
+        from smith_acp.watchdog.cancellation_registry import FakeCancellationRegistry
+        from smith_acp.watchdog.cancelled_by_operator_error import (
+            CancelledByOperatorError,
+        )
+
+        store = StateStore(target_repo)
+        store.save_config(config)
+        spawner = FakeWorkerSpawner()
+        registry = FakeCancellationRegistry()
+        registry.request(subject="APP-1234")
+
+        dispatcher = Dispatcher(
+            config=config,
+            store=store,
+            spawner=spawner,
+            cancellation_registry=registry,
+        )
+
+        with pytest.raises(CancelledByOperatorError) as exc:
+            await dispatcher.run_implement(ticket_key="APP-1234")
+        assert exc.value.subject == "APP-1234"
+        # one-shot: registry was cleared
+        assert registry.is_pending(subject="APP-1234") is False
+        # No spawn happened
+        assert len(spawner.calls) == 0
+
+    @pytest.mark.asyncio
+    async def test_refuses_when_cancellation_pending_fixer(
+        self,
+        target_repo: Path,
+        config: WatchdogConfig,
+    ) -> None:
+        from smith_acp.watchdog.cancellation_registry import FakeCancellationRegistry
+        from smith_acp.watchdog.cancelled_by_operator_error import (
+            CancelledByOperatorError,
+        )
+
+        store = StateStore(target_repo)
+        store.save_config(config)
+        spawner = FakeWorkerSpawner()
+        registry = FakeCancellationRegistry()
+        registry.request(subject="891")
+
+        dispatcher = Dispatcher(
+            config=config,
+            store=store,
+            spawner=spawner,
+            cancellation_registry=registry,
+        )
+
+        with pytest.raises(CancelledByOperatorError):
+            await dispatcher.run_fix_pr(pr_number=891, branch="task/x")
+        assert registry.is_pending(subject="891") is False
+        assert len(spawner.calls) == 0
+
+    @pytest.mark.asyncio
+    async def test_no_registry_means_no_cancellation_check(
+        self,
+        target_repo: Path,
+        config: WatchdogConfig,
+    ) -> None:
+        """Backwards-compat: dispatcher without registry works as before."""
+        from smith_acp.protocol import ImplementTicketOutcome
+
+        store = StateStore(target_repo)
+        store.save_config(config)
+        spawner = FakeWorkerSpawner()
+        canned = ImplementTicketOutcome(
+            result="success", pr_url="https://example.com/pr/1",
+        )
+        spawner.register("smith-impl", lambda _input: canned)
+
+        dispatcher = Dispatcher(config=config, store=store, spawner=spawner)
+        outcome = await dispatcher.run_implement(ticket_key="APP-1234")
+        assert outcome == canned
+
+    @pytest.mark.asyncio
+    async def test_cancellation_for_different_subject_does_not_block(
+        self,
+        target_repo: Path,
+        config: WatchdogConfig,
+    ) -> None:
+        from smith_acp.protocol import ImplementTicketOutcome
+        from smith_acp.watchdog.cancellation_registry import FakeCancellationRegistry
+
+        store = StateStore(target_repo)
+        store.save_config(config)
+        spawner = FakeWorkerSpawner()
+        canned = ImplementTicketOutcome(result="success")
+        spawner.register("smith-impl", lambda _input: canned)
+        registry = FakeCancellationRegistry()
+        registry.request(subject="APP-OTHER")
+
+        dispatcher = Dispatcher(
+            config=config, store=store, spawner=spawner,
+            cancellation_registry=registry,
+        )
+        outcome = await dispatcher.run_implement(ticket_key="APP-1234")
+        assert outcome == canned
+        assert registry.is_pending(subject="APP-OTHER") is True
+
+
 class TestDispatcherWithRealAnderson:
     """Integration: daemon dispatch flow with real anderson_run (FakeLlmClient).
 
