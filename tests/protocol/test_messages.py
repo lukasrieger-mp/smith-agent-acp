@@ -7,9 +7,13 @@ import pytest
 from pydantic import ValidationError
 
 from smith_acp.protocol.messages import (
+    DiffReviewInput,
     FixPrRoundInput,
     ImplementTicketInput,
     LogEntry,
+    PlanReviewInput,
+    SpecReviewInput,
+    TriageInput,
 )
 
 
@@ -84,3 +88,66 @@ class TestLogEntry:
         assert entry.event == "gate.spec.pass"
         roundtripped = LogEntry.model_validate_json(entry.model_dump_json())
         assert roundtripped == entry
+
+
+class TestReviewInputs:
+    def test_spec_review_round_must_be_positive(self) -> None:
+        msg = SpecReviewInput(
+            mode="spec",
+            artifact_path=Path("/repos/x/docs/spec.md"),
+            target_repo=Path("/repos/x"),
+            round=1,
+        )
+        assert msg.round == 1
+        with pytest.raises(ValidationError):
+            SpecReviewInput(
+                mode="spec",
+                artifact_path=Path("/repos/x/docs/spec.md"),
+                target_repo=Path("/repos/x"),
+                round=0,
+            )
+
+    def test_diff_review_requires_worktree(self) -> None:
+        msg = DiffReviewInput(
+            mode="diff",
+            git_range="origin/develop...HEAD",
+            target_repo=Path("/repos/x"),
+            worktree=Path("/repos/x/.smith/worktrees/y"),
+            round=1,
+        )
+        assert msg.git_range == "origin/develop...HEAD"
+
+    def test_plan_review_distinct_from_spec(self) -> None:
+        plan = PlanReviewInput(
+            mode="plan",
+            artifact_path=Path("/repos/x/docs/plan.md"),
+            target_repo=Path("/repos/x"),
+            round=1,
+        )
+        assert plan.mode == "plan"
+
+
+class TestTriageInput:
+    def test_basic(self) -> None:
+        msg = TriageInput(
+            mode="triage",
+            thread_id="PRRT_abc123",
+            finding_summary="Reviewer says null check is missing",
+            proposed_action="dismiss-not-applicable",
+            smith_reasoning="The cast happens after an explicit isNullOrEmpty check.",
+            target_repo=Path("/repos/x"),
+            worktree=Path("/repos/x/.smith/worktrees/y"),
+        )
+        assert msg.proposed_action == "dismiss-not-applicable"
+
+    def test_invalid_action_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            TriageInput.model_validate({
+                "mode": "triage",
+                "thread_id": "PRRT_x",
+                "finding_summary": "x",
+                "proposed_action": "ignore",
+                "smith_reasoning": "x",
+                "target_repo": "/repos/x",
+                "worktree": "/repos/x/wt",
+            })

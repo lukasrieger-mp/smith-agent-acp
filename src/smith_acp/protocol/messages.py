@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -53,3 +53,53 @@ class LogEntry(BaseModel):
     timestamp: datetime
     event: str = Field(..., min_length=1)
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+# ─── Anderson review-request inputs (discriminated union by `mode`) ─────────
+
+class SpecReviewInput(BaseModel):
+    """Anderson reviews a spec markdown file."""
+    model_config = _STRICT_CONFIG
+
+    mode: Literal["spec"]
+    artifact_path: Path
+    target_repo: Path
+    round: int = Field(..., ge=1, le=3)
+
+
+class PlanReviewInput(BaseModel):
+    """Anderson reviews a plan markdown file."""
+    model_config = _STRICT_CONFIG
+
+    mode: Literal["plan"]
+    artifact_path: Path
+    target_repo: Path
+    round: int = Field(..., ge=1, le=3)
+
+
+class DiffReviewInput(BaseModel):
+    """Anderson reviews a git diff range."""
+    model_config = _STRICT_CONFIG
+
+    mode: Literal["diff"]
+    git_range: str = Field(..., min_length=1)
+    target_repo: Path
+    worktree: Path
+    round: int = Field(..., ge=1, le=3)
+
+
+class TriageInput(BaseModel):
+    """Anderson validates Smith's per-finding dismissal proposal."""
+    model_config = _STRICT_CONFIG
+
+    mode: Literal["triage"]
+    thread_id: str = Field(..., min_length=1)
+    finding_summary: str = Field(..., min_length=1)
+    proposed_action: Literal["dismiss-not-applicable", "dismiss-not-worth-it"]
+    smith_reasoning: str = Field(..., min_length=1)
+    target_repo: Path
+    worktree: Path
+
+
+AndersonInput = SpecReviewInput | PlanReviewInput | DiffReviewInput | TriageInput
+"""Discriminated union the anderson agent dispatches on at run-start."""
