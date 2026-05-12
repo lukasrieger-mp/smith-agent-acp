@@ -8,11 +8,17 @@ from pydantic import ValidationError
 
 from smith_acp.protocol.messages import (
     DiffReviewInput,
+    Finding,
+    FixerOutcome,
     FixPrRoundInput,
     ImplementTicketInput,
+    ImplementTicketOutcome,
     LogEntry,
     PlanReviewInput,
+    ReviewFindings,
     SpecReviewInput,
+    ThreadEscalation,
+    TriageDecision,
     TriageInput,
 )
 
@@ -151,3 +157,101 @@ class TestTriageInput:
                 "target_repo": "/repos/x",
                 "worktree": "/repos/x/wt",
             })
+
+
+class TestFinding:
+    def test_valid_high_confidence(self) -> None:
+        f = Finding(
+            severity="high",
+            confidence=85,
+            location="src/foo.kt:42",
+            issue="NPE when upstream returns empty Optional",
+            suggestion="Use Optional.orElseThrow with explicit message",
+        )
+        assert f.confidence == 85
+
+    def test_confidence_must_be_80_or_above(self) -> None:
+        with pytest.raises(ValidationError):
+            Finding(
+                severity="low",
+                confidence=70,
+                location="x:1",
+                issue="x",
+                suggestion="x",
+            )
+
+
+class TestReviewFindings:
+    def test_empty_findings_is_valid(self) -> None:
+        result = ReviewFindings(mode="review", findings=[])
+        assert result.findings == []
+
+    def test_multiple_findings(self) -> None:
+        result = ReviewFindings(
+            mode="review",
+            findings=[
+                Finding(
+                    severity="high", confidence=90, location="a:1", issue="x", suggestion="y",
+                ),
+                Finding(
+                    severity="medium", confidence=85, location="b:2", issue="x", suggestion="y",
+                ),
+            ],
+        )
+        assert len(result.findings) == 2
+
+
+class TestTriageDecision:
+    def test_drop(self) -> None:
+        d = TriageDecision(
+            mode="triage", decision="drop", reason="Smith's read of the code is correct",
+        )
+        assert d.decision == "drop"
+
+    def test_invalid_decision_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            TriageDecision.model_validate({
+                "mode": "triage",
+                "decision": "maybe",
+                "reason": "x",
+            })
+
+
+class TestImplementTicketOutcome:
+    def test_success(self) -> None:
+        outcome = ImplementTicketOutcome(
+            result="success",
+            pr_url="https://github.com/x/y/pull/1",
+            log_entries=[],
+        )
+        assert outcome.result == "success"
+        assert outcome.reason is None
+
+    def test_stuck_with_reason(self) -> None:
+        outcome = ImplementTicketOutcome(
+            result="stuck",
+            reason="spec gate not converging after 3 rounds",
+            log_entries=[],
+        )
+        assert outcome.reason == "spec gate not converging after 3 rounds"
+
+
+class TestFixerOutcome:
+    def test_converged_with_counts(self) -> None:
+        outcome = FixerOutcome(
+            result="converged",
+            fix_count=0,
+            dismiss_count=3,
+        )
+        assert outcome.escalations == []
+
+    def test_with_escalations(self) -> None:
+        outcome = FixerOutcome(
+            result="continuing",
+            fix_count=2,
+            dismiss_count=1,
+            escalations=[
+                ThreadEscalation(thread_id="PRRT_x", reason="needs cross-team input"),
+            ],
+        )
+        assert len(outcome.escalations) == 1

@@ -103,3 +103,65 @@ class TriageInput(BaseModel):
 
 AndersonInput = SpecReviewInput | PlanReviewInput | DiffReviewInput | TriageInput
 """Discriminated union the anderson agent dispatches on at run-start."""
+
+
+# ─── Outputs ────────────────────────────────────────────────────────────────
+
+class Finding(BaseModel):
+    """A single review finding from anderson, post-confidence-filter."""
+    model_config = _STRICT_CONFIG
+
+    severity: Literal["high", "medium", "low"]
+    confidence: int = Field(..., ge=80, le=100)
+    location: str = Field(..., min_length=1)
+    issue: str = Field(..., min_length=1)
+    suggestion: str = Field(..., min_length=1)
+
+
+class ReviewFindings(BaseModel):
+    """Anderson's reply for spec/plan/diff modes."""
+    model_config = _STRICT_CONFIG
+
+    mode: Literal["review"]
+    findings: list[Finding] = Field(default_factory=lambda: [])
+
+
+class TriageDecision(BaseModel):
+    """Anderson's reply for triage mode — validates a Smith dismissal proposal."""
+    model_config = _STRICT_CONFIG
+
+    mode: Literal["triage"]
+    decision: Literal["drop", "hold", "escalate"]
+    reason: str = Field(..., min_length=1)
+
+
+AndersonOutput = ReviewFindings | TriageDecision
+
+
+class ThreadEscalation(BaseModel):
+    """A thread Anderson escalated to human review during a fixer round."""
+    model_config = _STRICT_CONFIG
+
+    thread_id: str = Field(..., min_length=1)
+    reason: str = Field(..., min_length=1)
+
+
+class ImplementTicketOutcome(BaseModel):
+    """Smith-impl's final outcome."""
+    model_config = _STRICT_CONFIG
+
+    result: Literal["success", "stuck", "error"]
+    reason: str | None = None
+    pr_url: str | None = None
+    log_entries: list[LogEntry] = Field(default_factory=lambda: [])
+
+
+class FixerOutcome(BaseModel):
+    """Smith-fixer's final outcome — one round."""
+    model_config = _STRICT_CONFIG
+
+    result: Literal["converged", "continuing", "stuck", "degenerate", "error"]
+    reason: str | None = None
+    fix_count: int = Field(default=0, ge=0)
+    dismiss_count: int = Field(default=0, ge=0)
+    escalations: list[ThreadEscalation] = Field(default_factory=lambda: [])
