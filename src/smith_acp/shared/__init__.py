@@ -1,6 +1,7 @@
 """Shared utilities used across workers and daemon."""
 from __future__ import annotations
 
+from smith_acp.shared.anthropic_llm_client import AnthropicLlmClient
 from smith_acp.shared.claude_md import load_claude_md_hierarchy
 from smith_acp.shared.claude_md_context import ClaudeMdContext
 from smith_acp.shared.claude_md_source import ClaudeMdSource
@@ -11,6 +12,7 @@ from smith_acp.shared.llm_client import LlmClient
 from smith_acp.shared.skill_invocation_record import SkillInvocationRecord
 
 __all__ = [
+    "AnthropicLlmClient",
     "ClaudeMdContext",
     "ClaudeMdSource",
     "FakeLlmClient",
