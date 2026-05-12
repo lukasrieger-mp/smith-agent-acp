@@ -13,9 +13,10 @@ This is where the 'code, not prose' thesis pays off most directly:
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Literal
 
-from smith_acp.protocol import FixPrRoundInput, ImplementTicketInput
+from smith_acp.protocol import FixerOutcome, FixPrRoundInput, ImplementTicketInput
 from smith_acp.state import ActiveSmiths, PrFixRound, WatchdogConfig
 from smith_acp.watchdog.decision import Decision
 from smith_acp.watchdog.dispatch import Dispatch
@@ -133,3 +134,32 @@ def _render_escalation_comment(pr_number: int, rounds: int, config: WatchdogConf
         f"To resume after human intervention, delete:\n"
         f"  {config.target_repo}/.smith/state/pr_fix_rounds/pr-{pr_number}.json"
     )
+
+
+def apply_fixer_outcome(
+    current: PrFixRound | None,
+    outcome: FixerOutcome,
+    pr_number: int,
+    now: datetime,
+) -> PrFixRound:
+    """Pure transform: given current round state + a fresh outcome, return new round state.
+
+    - rounds: always +1 (we ran a round)
+    - fix_total, dismiss_total: accumulate from the outcome
+    - augment_trigger_count: +1 only if outcome was 'continuing' (Augment re-triggered)
+    - first_round_at: sticky on first call, preserved on subsequent calls
+    - last_round_at: always set to `now`
+    """
+    base = current or PrFixRound(
+        pr_number=pr_number,
+        first_round_at=now,
+        last_round_at=now,
+    )
+    triggered = 1 if outcome.result == "continuing" else 0
+    return base.model_copy(update={
+        "rounds": base.rounds + 1,
+        "fix_total": base.fix_total + outcome.fix_count,
+        "dismiss_total": base.dismiss_total + outcome.dismiss_count,
+        "augment_trigger_count": base.augment_trigger_count + triggered,
+        "last_round_at": now,
+    })

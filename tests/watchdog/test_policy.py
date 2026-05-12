@@ -5,9 +5,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from smith_acp.protocol import FixerOutcome
 from smith_acp.state import ActiveSmithPair, ActiveSmiths, PrFixRound, WatchdogConfig
 from smith_acp.watchdog import Dispatch, Escalate, Skip
-from smith_acp.watchdog.policy import evaluate_jira_candidates, evaluate_pr_comments
+from smith_acp.watchdog.policy import (
+    apply_fixer_outcome,
+    evaluate_jira_candidates,
+    evaluate_pr_comments,
+)
 
 
 def _config(target: Path) -> WatchdogConfig:
@@ -196,3 +201,57 @@ class TestEvaluatePrComments:
         )
         assert isinstance(d, Dispatch)
         assert d.smith_name == "smith-fixer-pr-891"
+
+
+class TestApplyFixerOutcome:
+    def test_first_round_creates_state(self) -> None:
+        now = datetime(2026, 5, 12, 14, tzinfo=UTC)
+        outcome = FixerOutcome(result="continuing", fix_count=2, dismiss_count=1)
+        result = apply_fixer_outcome(current=None, outcome=outcome, pr_number=891, now=now)
+        assert result.pr_number == 891
+        assert result.rounds == 1
+        assert result.fix_total == 2
+        assert result.dismiss_total == 1
+        assert result.augment_trigger_count == 1   # continuing → +1
+        assert result.first_round_at == now
+        assert result.last_round_at == now
+
+    def test_subsequent_round_accumulates(self) -> None:
+        first = datetime(2026, 5, 12, 14, tzinfo=UTC)
+        later = datetime(2026, 5, 12, 16, tzinfo=UTC)
+        current = PrFixRound(
+            pr_number=891, rounds=2, fix_total=3, dismiss_total=4,
+            augment_trigger_count=2, first_round_at=first, last_round_at=first,
+        )
+        outcome = FixerOutcome(result="continuing", fix_count=1, dismiss_count=2)
+        result = apply_fixer_outcome(current=current, outcome=outcome, pr_number=891, now=later)
+        assert result.rounds == 3
+        assert result.fix_total == 4
+        assert result.dismiss_total == 6
+        assert result.augment_trigger_count == 3
+        assert result.first_round_at == first
+        assert result.last_round_at == later
+
+    def test_converged_outcome_does_not_increment_trigger_count(self) -> None:
+        first = datetime(2026, 5, 12, 14, tzinfo=UTC)
+        later = datetime(2026, 5, 12, 16, tzinfo=UTC)
+        current = PrFixRound(
+            pr_number=891, rounds=2, augment_trigger_count=2,
+            first_round_at=first, last_round_at=first,
+        )
+        outcome = FixerOutcome(result="converged", fix_count=0, dismiss_count=3)
+        result = apply_fixer_outcome(current=current, outcome=outcome, pr_number=891, now=later)
+        assert result.rounds == 3
+        assert result.augment_trigger_count == 2
+
+    def test_stuck_outcome_does_not_increment_trigger_count(self) -> None:
+        first = datetime(2026, 5, 12, 14, tzinfo=UTC)
+        later = datetime(2026, 5, 12, 16, tzinfo=UTC)
+        current = PrFixRound(
+            pr_number=891, rounds=1, augment_trigger_count=1,
+            first_round_at=first, last_round_at=first,
+        )
+        outcome = FixerOutcome(result="stuck", reason="quality check failed", fix_count=1)
+        result = apply_fixer_outcome(current=current, outcome=outcome, pr_number=891, now=later)
+        assert result.rounds == 2
+        assert result.augment_trigger_count == 1
