@@ -29,13 +29,22 @@ def list_active() -> None:
 
 def logs(follow: bool = typer.Option(False, "--follow", "-f")) -> None:
     """Print the daemon log."""
-    _ = follow  # --follow streaming lands with the daemon-mode work in Phase 2.x.
     target = Path.cwd()
     log_path = target / ".smith" / "daemon.log"
     if not log_path.exists():
         typer.echo("no log file", err=True)
         raise typer.Exit(code=1)
-    typer.echo(log_path.read_text())
+    if not follow:
+        typer.echo(log_path.read_text())
+        return
+
+    from smith_acp.cli.log_tail import tail_log
+
+    try:
+        for line in tail_log(log_path):
+            typer.echo(line)
+    except KeyboardInterrupt:
+        return
 
 
 def agents() -> None:
