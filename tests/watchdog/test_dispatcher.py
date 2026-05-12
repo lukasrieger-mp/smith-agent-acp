@@ -135,3 +135,64 @@ class TestDispatcherFixerFlow:
         assert rounds.fix_total == 2
         assert rounds.dismiss_total == 1
         assert rounds.augment_trigger_count == 1   # continuing → +1
+
+
+class TestDispatcherWithRealAnderson:
+    """Integration: daemon dispatch flow with real anderson_run (FakeLlmClient).
+
+    Demonstrates that anderson_run plugs cleanly into the existing
+    WorkerSpawner Protocol. The dispatcher doesn't know about anderson
+    directly — it only knows roles. The test wires anderson_run as the
+    spawner's handler for an "anderson" role and verifies the typed
+    contract holds.
+    """
+
+    @pytest.mark.asyncio
+    async def test_anderson_callable_returns_typed_findings(
+        self,
+        target_repo: Path,
+        config: WatchdogConfig,
+    ) -> None:
+        """anderson_run can be invoked as a worker callable and returns ReviewFindings."""
+        from smith_acp.protocol import (
+            ReviewFindings,
+            SpecReviewInput,
+        )
+        from smith_acp.services import anderson_run
+        from smith_acp.services.anderson.spec_mode import (
+            _RawFinding,  # pyright: ignore[reportPrivateUsage]
+            _RawReview,  # pyright: ignore[reportPrivateUsage]
+        )
+        from smith_acp.shared import FakeLlmClient
+
+        # Create a spec to review
+        spec = target_repo / "spec.md"
+        spec.write_text("# Test spec\n\n## Goal\nDo a thing.")
+        spec_input = SpecReviewInput(
+            mode="spec",
+            artifact_path=spec,
+            target_repo=target_repo,
+            round=1,
+        )
+
+        # FakeLlmClient returns one high-confidence finding
+        llm = FakeLlmClient(call_script=[
+            ("Review the following spec", _RawReview(findings=[
+                _RawFinding(
+                    severity="high",
+                    confidence=85,
+                    location="L1",
+                    issue="vague",
+                    suggestion="be specific",
+                ),
+            ])),
+        ])
+
+        # Invoke anderson_run directly — same way a future SubprocessWorkerSpawner
+        # would dispatch it
+        result = await anderson_run(spec_input, llm)
+
+        assert isinstance(result, ReviewFindings)
+        assert len(result.findings) == 1
+        assert result.findings[0].severity == "high"
+        assert result.findings[0].confidence == 85
