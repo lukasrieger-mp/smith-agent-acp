@@ -25,6 +25,7 @@ from smith_acp.protocol import (
     FixerOutcome,
     FixPrRoundInput,
     ThreadEscalation,
+    TriageDecision,
     TriageInput,
 )
 from smith_acp.services.smith_fixer.fix_applier import FixApplier
@@ -67,6 +68,10 @@ async def smith_fixer_run(
             target_repo=input.target_repo,
             worktree=input.worktree,
         ))
+        # AndersonFactory.invoke returns AndersonOutput (the union); for a
+        # TriageInput we always get a TriageDecision back. Narrow explicitly
+        # so the match below typechecks against the discrete decision values.
+        assert isinstance(anderson_decision, TriageDecision)
 
         match anderson_decision.decision:
             case "drop":
