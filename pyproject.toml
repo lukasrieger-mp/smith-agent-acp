@@ -1,0 +1,56 @@
+[project]
+name = "smith-acp"
+version = "0.1.0"
+description = "Smith Agent rebuild on ACP and the Claude Agent SDK"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.7",
+    "acp-sdk",
+    "claude-agent-sdk",
+    "typer>=0.12",
+    "httpx>=0.27",
+    "watchfiles>=0.22",
+    "structlog>=24.4",
+]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.380",
+    "ruff>=0.6",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5",
+    "respx>=0.21",
+    "freezegun>=1.5",
+]
+
+[project.scripts]
+smith = "smith_acp.cli.main:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/smith_acp"]
+
+[tool.pyright]
+include = ["src/smith_acp", "tests"]
+typeCheckingMode = "strict"
+reportMissingTypeStubs = "error"
+reportUnknownMemberType = "warning"
+reportImplicitOverride = "error"
+pythonVersion = "3.12"
+
+[tool.ruff]
+src = ["src"]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "ANN", "RUF", "TID", "SIM", "UP"]
+ignore = ["ANN401"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
