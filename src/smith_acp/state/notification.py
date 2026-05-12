@@ -2,20 +2,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from smith_acp.state.notification_payload import NotificationPayload
 
 
 class Notification(BaseModel):
     """Append-only typed log of notifications the daemon received/emitted."""
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal[
-        "jira.new_candidates",
-        "pr.new_comments",
-        "stop.requested",
-        "stop.lifted",
-    ]
     received_at: datetime
-    payload: dict[str, Any] = Field(default_factory=lambda: {})
+    payload: Annotated[NotificationPayload, Field(discriminator="kind")]

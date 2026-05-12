@@ -7,21 +7,23 @@ import pytest
 from pydantic import ValidationError
 
 from smith_acp.state import Notification
+from smith_acp.state.notification_payload import JiraNewCandidatesPayload
 
 
 class TestNotification:
     def test_jira_candidates(self) -> None:
         n = Notification(
-            type="jira.new_candidates",
             received_at=datetime(2026, 5, 12, tzinfo=UTC),
-            payload={"keys": ["APP-1", "APP-2"]},
+            payload=JiraNewCandidatesPayload(
+                kind="jira.new_candidates",
+                candidate_keys=["APP-1", "APP-2"],
+            ),
         )
-        assert n.type == "jira.new_candidates"
+        assert n.payload.kind == "jira.new_candidates"
 
-    def test_invalid_type_rejected(self) -> None:
+    def test_invalid_payload_rejected(self) -> None:
         with pytest.raises(ValidationError):
             Notification.model_validate({
-                "type": "not.a.real.type",
                 "received_at": "2026-05-12T00:00:00Z",
-                "payload": {},
+                "payload": {"kind": "not.a.real.type"},
             })

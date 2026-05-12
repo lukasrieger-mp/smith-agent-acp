@@ -15,6 +15,7 @@ from smith_acp.state import (
     StateStore,
     WatchdogConfig,
 )
+from smith_acp.state.notification_payload import JiraNewCandidatesPayload, PrNewCommentsPayload
 
 
 @pytest.fixture
@@ -112,9 +113,11 @@ class TestNotificationLog:
     def test_append_creates_jsonl(self, target_repo: Path) -> None:
         store = StateStore(target_repo)
         store.append_notification(Notification(
-            type="jira.new_candidates",
             received_at=datetime(2026, 5, 12, tzinfo=UTC),
-            payload={"keys": ["APP-1"]},
+            payload=JiraNewCandidatesPayload(
+                kind="jira.new_candidates",
+                candidate_keys=["APP-1"],
+            ),
         ))
         log_path = target_repo / ".smith" / "state" / "notifications.jsonl"
         assert log_path.exists()
@@ -126,9 +129,13 @@ class TestNotificationLog:
         store = StateStore(target_repo)
         for i in range(3):
             store.append_notification(Notification(
-                type="pr.new_comments",
                 received_at=datetime(2026, 5, 12, tzinfo=UTC),
-                payload={"pr": i},
+                payload=PrNewCommentsPayload(
+                    kind="pr.new_comments",
+                    pr_number=i + 1,
+                    branch="task/branch",
+                    new_thread_ids=[],
+                ),
             ))
         lines = (target_repo / ".smith" / "state" / "notifications.jsonl").read_text().splitlines()
         assert len(lines) == 3
