@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from smith_acp.protocol import TriageDecision, TriageInput
-from smith_acp.services.smith_fixer.anderson_factory import (
+from smith_acp.shared.anderson_factory import (
     AndersonFactory,
     FakeAndersonFactory,
 )

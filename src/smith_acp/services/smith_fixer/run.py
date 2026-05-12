@@ -27,12 +27,12 @@ from smith_acp.protocol import (
     ThreadEscalation,
     TriageInput,
 )
-from smith_acp.services.smith_fixer.anderson_factory import AndersonFactory
 from smith_acp.services.smith_fixer.fix_applier import FixApplier
 from smith_acp.services.smith_fixer.git_pusher import GitPusher
 from smith_acp.services.smith_fixer.outcome import decide_outcome
 from smith_acp.services.smith_fixer.review_thread import ReviewThread
 from smith_acp.services.smith_fixer.triage_classifier import classify_thread
+from smith_acp.shared.anderson_factory import AndersonFactory
 from smith_acp.shared.llm_client import LlmClient
 
 

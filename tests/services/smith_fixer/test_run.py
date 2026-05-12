@@ -10,7 +10,6 @@ from smith_acp.protocol import (
     FixPrRoundInput,
     TriageDecision,
 )
-from smith_acp.services.smith_fixer.anderson_factory import FakeAndersonFactory
 from smith_acp.services.smith_fixer.fix_applier import FakeFixApplier, FixOutcome
 from smith_acp.services.smith_fixer.git_pusher import FakeGitPusher
 from smith_acp.services.smith_fixer.review_thread import ReviewThread
@@ -19,6 +18,7 @@ from smith_acp.services.smith_fixer.triage_classifier import (
     _RawClassification,  # pyright: ignore[reportPrivateUsage]
 )
 from smith_acp.shared import FakeLlmClient
+from smith_acp.shared.anderson_factory import FakeAndersonFactory
 
 
 def _input(tmp_path: Path) -> FixPrRoundInput:
