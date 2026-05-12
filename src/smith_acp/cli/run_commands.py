@@ -64,7 +64,26 @@ def fix(
     typer.echo(json.dumps(outcome, indent=2))
 
 
-def abort(subject: str = typer.Argument(...)) -> None:
-    """Abort a running pair (deferred to Phase 2.x)."""
-    typer.echo(f"Phase 2: abort deferred to Phase 2.x; subject={subject}", err=True)
-    raise typer.Exit(code=1)
+def abort(
+    subject: str = typer.Argument(
+        ..., help="JIRA ticket key or PR number to cancel.",
+    ),
+    reason: str | None = typer.Option(
+        None, "--reason", help="Optional reason for the cancellation.",
+    ),
+) -> None:
+    """Request cancellation of a running pair.
+
+    Writes a cancellation marker to .smith/state/cancellations/<subject>.json.
+    The daemon's dispatcher checks the registry between pipeline steps and at
+    dispatch time, refusing new work for the subject and exiting cleanly.
+    """
+    from smith_acp.watchdog.cancellation_registry import FileCancellationRegistry
+
+    target = Path.cwd()
+    registry = FileCancellationRegistry(target)
+    req = registry.request(subject=subject, reason=reason)
+    typer.echo(f"cancellation requested for {req.subject}")
+    if req.reason:
+        typer.echo(f"  reason: {req.reason}")
+    typer.echo(f"  at: {req.requested_at.isoformat()}")
