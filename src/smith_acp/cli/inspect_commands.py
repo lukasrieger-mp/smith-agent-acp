@@ -11,16 +11,26 @@ from smith_acp.state import StateStore, WatchdogConfig
 config_app = typer.Typer(name="config", help="Read/write WatchdogConfig.")
 
 
-def list_active() -> None:
+def list_active(
+    role: str | None = typer.Option(
+        None, "--role", help="Filter by role (impl or fixer).",
+    ),
+) -> None:
     """List currently active worker pairs."""
     target = Path.cwd()
     store = StateStore(target)
     active = store.load_active_smiths()
-    if active.count() == 0:
+    pairs = active.pairs
+    if role is not None:
+        if role not in ("impl", "fixer"):
+            typer.echo(f"invalid role {role!r}; expected impl or fixer", err=True)
+            raise typer.Exit(code=2)
+        pairs = [p for p in pairs if p.role == role]
+    if not pairs:
         typer.echo("no active pairs")
         return
     typer.echo(f"{'SMITH':40s} {'ROLE':8s} {'SUBJECT':20s} {'RUN_ID':20s} STARTED")
-    for p in active.pairs:
+    for p in pairs:
         typer.echo(
             f"{p.smith_name:40s} {p.role:8s} {p.subject:20s} "
             f"{p.run_id:20s} {p.started_at.isoformat()}"
@@ -62,6 +72,7 @@ def doctor() -> None:
     """Pre-flight checks."""
     target = Path.cwd()
     issues: list[str] = []
+    notes: list[str] = []
 
     if not target.is_dir():
         issues.append(f"cwd {target} is not a directory")
@@ -77,10 +88,30 @@ def doctor() -> None:
     except Exception as e:
         issues.append(f"config invalid: {e}")
 
+    stop_path = target / ".smith" / "STOP"
+    if stop_path.exists():
+        notes.append(f"stop sentinel present at {stop_path}")
+
+    from smith_acp.watchdog.cancellation_registry import FileCancellationRegistry
+    pending = FileCancellationRegistry(target).list_pending()
+    if pending:
+        notes.append(
+            f"{len(pending)} pending cancellation(s): "
+            f"{', '.join(p.subject for p in pending)}"
+        )
+
+    active = store.load_active_smiths() if not issues else None
+    if active is not None and active.count() > 0:
+        notes.append(f"{active.count()} active pair(s)")
+
     if issues:
         for i in issues:
             typer.echo(f"  x {i}", err=True)
+        for n in notes:
+            typer.echo(f"  - {n}")
         raise typer.Exit(code=1)
+    for n in notes:
+        typer.echo(f"  - {n}")
     typer.echo("ok")
 
 
@@ -117,3 +148,16 @@ def config_set(key: str, value: str) -> None:
     new_config = WatchdogConfig.model_validate(data)
     store.save_config(new_config)
     typer.echo(f"set {key}={parsed} (restart daemon to apply)")
+
+
+@config_app.command("show")
+def config_show() -> None:
+    """Dump the full daemon config as JSON."""
+    target = Path.cwd()
+    store = StateStore(target)
+    try:
+        config = store.load_config()
+    except FileNotFoundError:
+        typer.echo("no daemon config", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(config.model_dump_json(indent=2))
