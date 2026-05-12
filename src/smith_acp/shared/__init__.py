@@ -4,9 +4,19 @@ from __future__ import annotations
 from smith_acp.shared.claude_md import load_claude_md_hierarchy
 from smith_acp.shared.claude_md_context import ClaudeMdContext
 from smith_acp.shared.claude_md_source import ClaudeMdSource
+from smith_acp.shared.fake_llm_client import FakeLlmClient
+from smith_acp.shared.fake_skill_runner import FakeSkillRunner
+from smith_acp.shared.llm_call_record import LlmCallRecord
+from smith_acp.shared.llm_client import LlmClient
+from smith_acp.shared.skill_invocation_record import SkillInvocationRecord
 
 __all__ = [
     "ClaudeMdContext",
     "ClaudeMdSource",
+    "FakeLlmClient",
+    "FakeSkillRunner",
+    "LlmCallRecord",
+    "LlmClient",
+    "SkillInvocationRecord",
     "load_claude_md_hierarchy",
 ]
