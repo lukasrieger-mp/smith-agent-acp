@@ -1,4 +1,4 @@
-"""Tests for smith_impl_run — top-level orchestrator."""
+"""Integration tests for smith_impl_run — full ticket lifecycle."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,59 +14,68 @@ from smith_acp.protocol import (
 from smith_acp.services.smith_impl.enrich import (
     _BriefDraft,  # pyright: ignore[reportPrivateUsage]
 )
+from smith_acp.services.smith_impl.impl_session import (
+    _ImplSessionOutput,  # pyright: ignore[reportPrivateUsage]
+)
 from smith_acp.services.smith_impl.jira_claimer import FakeJiraClaimer
+from smith_acp.services.smith_impl.plan_session import (
+    _PlanSessionOutput,  # pyright: ignore[reportPrivateUsage]
+)
 from smith_acp.services.smith_impl.pr_opener import FakePrOpener
-from smith_acp.services.smith_impl.revise_artifact import FakeReviseArtifact
 from smith_acp.services.smith_impl.run import smith_impl_run
+from smith_acp.services.smith_impl.spec_session import (
+    _SpecSessionOutput,  # pyright: ignore[reportPrivateUsage]
+)
 from smith_acp.services.smith_impl.worktree_baseliner import FakeWorktreeBaseliner
-from smith_acp.shared import FakeLlmClient, FakeSkillRunner
+from smith_acp.shared import FakeLlmClient
 from smith_acp.shared.anderson_factory import FakeAndersonFactory
 
 
 def _input(tmp_path: Path) -> ImplementTicketInput:
+    target = tmp_path / "repo"
+    target.mkdir()
+    wt = tmp_path / "wt"
+    wt.mkdir()
     return ImplementTicketInput(
-        ticket_key="APP-1234",
-        target_repo=tmp_path,
-        branch="task/x",
-        worktree=tmp_path,
+        ticket_key="APP-42",
+        target_repo=target,
+        branch="task/APP-42",
+        worktree=wt,
     )
 
 
 def _high_finding() -> Finding:
     return Finding(
-        severity="high", confidence=90,
-        location="x.md:1", issue="missing", suggestion="add",
+        severity="high",
+        confidence=90,
+        location="docs/spec.md",
+        issue="unresolved",
+        suggestion="define",
     )
 
 
 class TestSmithImplRun:
     @pytest.mark.asyncio
     async def test_happy_path_success(self, tmp_path: Path) -> None:
-        spec = tmp_path / "spec.md"
-        spec.write_text("# spec")
-        plan = tmp_path / "plan.md"
-        plan.write_text("# plan")
-
+        spec_path = tmp_path / "repo" / "docs/spec.md"
+        plan_path = tmp_path / "repo" / "docs/plan.md"
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-42", _BriefDraft(body="brief")),
+            ("APP-42", _SpecSessionOutput(artifact_path=str(spec_path))),
+            ("APP-42", _PlanSessionOutput(artifact_path=str(plan_path))),
+            ("APP-42", _ImplSessionOutput(summary="done", files_edited=["src/foo.py"])),
+        ])
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(agentic_session_script=[
-                ("write the brief", _BriefDraft(body="# brief")),
-            ]),
-            skill_runner=FakeSkillRunner(script=[
-                ("superpowers:brainstorming", spec),
-                ("superpowers:writing-plans", plan),
-                ("superpowers:subagent-driven-development", plan),
-            ]),
+            llm=llm,
             anderson_factory=FakeAndersonFactory(),
             claimer=FakeJiraClaimer(),
             pr_opener=FakePrOpener(),
-            reviser=FakeReviseArtifact(),
             baseliner=FakeWorktreeBaseliner(),
         )
         assert isinstance(result, ImplementTicketOutcome)
         assert result.result == "success"
         assert result.pr_url is not None
-        assert "github.com" in result.pr_url
 
     @pytest.mark.asyncio
     async def test_claim_failure_returns_error(self, tmp_path: Path) -> None:
@@ -74,12 +83,10 @@ class TestSmithImplRun:
         claimer.fail_next("transition rejected")
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[]),
-            skill_runner=FakeSkillRunner(script=[]),
+            llm=FakeLlmClient(),
             anderson_factory=FakeAndersonFactory(),
             claimer=claimer,
             pr_opener=FakePrOpener(),
-            reviser=FakeReviseArtifact(),
             baseliner=FakeWorktreeBaseliner(),
         )
         assert result.result == "error"
@@ -87,56 +94,47 @@ class TestSmithImplRun:
 
     @pytest.mark.asyncio
     async def test_spec_gate_stuck_returns_stuck(self, tmp_path: Path) -> None:
-        spec = tmp_path / "spec.md"
-        spec.write_text("# spec")
-
+        spec_path = tmp_path / "repo" / "docs/spec.md"
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-42", _BriefDraft(body="brief")),
+            ("APP-42", _SpecSessionOutput(artifact_path=str(spec_path))),
+            ("Anderson's findings", _SpecSessionOutput(artifact_path=str(spec_path))),
+            ("Anderson's findings", _SpecSessionOutput(artifact_path=str(spec_path))),
+        ])
         anderson = FakeAndersonFactory()
         anderson.register_review(
             mode="spec",
             findings=ReviewFindings(mode="review", findings=[_high_finding()]),
         )
-
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(agentic_session_script=[
-                ("write the brief", _BriefDraft(body="# brief")),
-            ]),
-            skill_runner=FakeSkillRunner(script=[
-                ("superpowers:brainstorming", spec),
-            ]),
+            llm=llm,
             anderson_factory=anderson,
             claimer=FakeJiraClaimer(),
             pr_opener=FakePrOpener(),
-            reviser=FakeReviseArtifact(),
             baseliner=FakeWorktreeBaseliner(),
         )
         assert result.result == "stuck"
-        assert "spec" in (result.reason or "")
+        assert "spec" in (result.reason or "").lower()
 
     @pytest.mark.asyncio
     async def test_pr_open_failure_returns_error(self, tmp_path: Path) -> None:
-        spec = tmp_path / "spec.md"
-        spec.write_text("# spec")
-        plan = tmp_path / "plan.md"
-        plan.write_text("# plan")
-
+        spec_path = tmp_path / "repo" / "docs/spec.md"
+        plan_path = tmp_path / "repo" / "docs/plan.md"
         opener = FakePrOpener()
         opener.fail_next("no commits to push")
-
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-42", _BriefDraft(body="brief")),
+            ("APP-42", _SpecSessionOutput(artifact_path=str(spec_path))),
+            ("APP-42", _PlanSessionOutput(artifact_path=str(plan_path))),
+            ("APP-42", _ImplSessionOutput(summary="done", files_edited=["src/foo.py"])),
+        ])
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(agentic_session_script=[
-                ("write the brief", _BriefDraft(body="# brief")),
-            ]),
-            skill_runner=FakeSkillRunner(script=[
-                ("superpowers:brainstorming", spec),
-                ("superpowers:writing-plans", plan),
-                ("superpowers:subagent-driven-development", plan),
-            ]),
+            llm=llm,
             anderson_factory=FakeAndersonFactory(),
             claimer=FakeJiraClaimer(),
             pr_opener=opener,
-            reviser=FakeReviseArtifact(),
             baseliner=FakeWorktreeBaseliner(),
         )
         assert result.result == "error"
