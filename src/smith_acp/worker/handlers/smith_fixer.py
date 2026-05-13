@@ -23,7 +23,6 @@ from smith_acp.services.smith_fixer.run import smith_fixer_run
 from smith_acp.state import StateStore
 from smith_acp.worker.deps import SmithFixerDeps, build_smith_fixer_deps
 
-
 _HTTPS_RE = re.compile(r"^https://github\.com/([^/]+)/([^/.]+)(?:\.git)?/?$")
 _SSH_RE = re.compile(r"^git@github\.com:([^/]+)/([^/.]+)(?:\.git)?$")
 
@@ -75,11 +74,14 @@ async def run_smith_fixer(
 
 
 def register_smith_fixer(server: Server) -> None:
-    @server.agent(name="smith-fixer")
-    async def smith_fixer_agent(input: list[Message]) -> Message:
-        raw = input[0].parts[0].content
+    @server.agent(name="smith-fixer")  # pyright: ignore[reportUntypedFunctionDecorator]
+    async def smith_fixer_agent(input: list[Message]) -> Message:  # pyright: ignore[reportUnusedFunction]
+        raw = input[0].parts[0].content or ""
         typed_input = FixPrRoundInput.model_validate_json(raw)
         config = StateStore(typed_input.target_repo).load_config()
         deps = build_smith_fixer_deps(config)
         outcome = await run_smith_fixer(input=typed_input, deps=deps)
-        return Message(parts=[MessagePart(content=outcome.model_dump_json())])
+        return Message(
+            role="agent",
+            parts=[MessagePart(content=outcome.model_dump_json())],
+        )
