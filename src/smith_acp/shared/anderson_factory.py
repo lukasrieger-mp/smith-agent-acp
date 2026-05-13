@@ -1,8 +1,4 @@
-"""AndersonFactory — abstraction over how callers invoke Anderson.
-
-Production: wraps the daemon's worker-spawn mechanism. Tests inject
-FakeAndersonFactory, pre-registering responses per mode/thread_id.
-"""
+"""AndersonFactory — abstraction over how callers invoke Anderson."""
 from __future__ import annotations
 
 from typing import Protocol
@@ -13,9 +9,10 @@ from smith_acp.protocol import (
     AndersonInput,
     AndersonOutput,
     DiffReviewInput,
+    FixerReviewInput,
+    FixerReviewOutput,
     ReviewFindings,
-    TriageDecision,
-    TriageInput,
+    ThreadValidation,
 )
 
 
@@ -32,21 +29,25 @@ class _RecordedCall(BaseModel):
 
 
 class FakeAndersonFactory:
-    """Test double supporting all 4 modes.
+    """Test double supporting all 4 modes (spec/plan/diff review + fixer-review).
 
-    - Triage: register decisions per thread_id; default is "hold".
-    - Review (spec/plan/diff): register ReviewFindings per mode; default is empty findings.
-      For per-round responses, use register_review_queue.
+    - fixer-review: pre-register FixerReviewOutput per pr_number;
+      default agrees with everything Smith proposed.
+    - spec/plan/diff review: pre-register ReviewFindings per mode
+      (or a queue of them); default is empty findings.
     """
 
     def __init__(self) -> None:
-        self._triage_decisions: dict[str, TriageDecision] = {}
+        self._fixer_reviews: dict[int, FixerReviewOutput] = {}
         self._review_findings: dict[str, ReviewFindings] = {}
         self._review_findings_queue: dict[str, list[ReviewFindings]] = {}
         self.calls: list[_RecordedCall] = []
 
-    def register_decision(self, *, thread_id: str, decision: TriageDecision) -> None:
-        self._triage_decisions[thread_id] = decision
+    def register_fixer_review(
+        self, *, pr_number: int, output: FixerReviewOutput,
+    ) -> None:
+        """Register Anderson's canned holistic verdict for a PR."""
+        self._fixer_reviews[pr_number] = output
 
     def register_review(self, *, mode: str, findings: ReviewFindings) -> None:
         """Register one canned review response for the given mode."""
@@ -58,31 +59,37 @@ class FakeAndersonFactory:
         mode: str,
         findings_list: list[ReviewFindings],
     ) -> None:
-        """Register a queue of responses (one per round) for the given mode.
-
-        Each call pops the next; once exhausted, falls back to register_review
-        or default empty findings.
-        """
+        """Register a queue of responses (one per round) for the given mode."""
         self._review_findings_queue[mode] = list(findings_list)
 
     async def invoke(self, input: AndersonInput) -> AndersonOutput:
-        if isinstance(input, TriageInput):
-            self.calls.append(_RecordedCall(mode="triage", key=input.thread_id))
-            if input.thread_id in self._triage_decisions:
-                return self._triage_decisions[input.thread_id]
-            return TriageDecision(
-                mode="triage",
-                decision="hold",
-                reason="FakeAndersonFactory: no decision registered; defaulting to hold",
+        if isinstance(input, FixerReviewInput):
+            self.calls.append(_RecordedCall(
+                mode="fixer-review", key=str(input.pr_number),
+            ))
+            if input.pr_number in self._fixer_reviews:
+                return self._fixer_reviews[input.pr_number]
+            # Default: agree with everything Smith proposed
+            return FixerReviewOutput(
+                mode="fixer-review",
+                thread_validations=[
+                    ThreadValidation(
+                        thread_id=t.thread_id,
+                        decision=(
+                            "agree-fix" if t.action == "fix" else "agree-dismiss"
+                        ),
+                        reason=(
+                            f"FakeAndersonFactory default: agree with Smith ({t.action})"
+                        ),
+                    )
+                    for t in input.smith_report.thread_outcomes
+                ],
+                overall_concerns=[],
             )
-        # Review-mode (spec/plan/diff) — discriminate by mode literal
-        assert not isinstance(input, TriageInput)
+
+        # Review modes (spec/plan/diff) — discriminate by mode literal
         mode = input.mode
-        key = (
-            str(input.git_range)
-            if isinstance(input, DiffReviewInput)
-            else str(input.artifact_path)
-        )
+        key = input.git_range if isinstance(input, DiffReviewInput) else str(input.artifact_path)
         self.calls.append(_RecordedCall(mode=mode, key=key))
         queue = self._review_findings_queue.get(mode)
         if queue:
