@@ -79,6 +79,15 @@ async def smith_fixer_run(
             case "disagree-must-fix":
                 if v.thread_id in threads_by_id:
                     overruled_threads.append(threads_by_id[v.thread_id])
+                else:
+                    dismiss_count += 1
+                    escalations.append(ThreadEscalation(
+                        thread_id=v.thread_id,
+                        reason=(
+                            "Anderson returned disagree-must-fix for an "
+                            f"unknown thread_id: {v.reason}"
+                        ),
+                    ))
             case "escalate":
                 dismiss_count += 1
                 escalations.append(ThreadEscalation(

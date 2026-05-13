@@ -187,6 +187,42 @@ class TestSmithFixerRun:
         assert result.escalations[0].reason == "needs human judgment"
 
     @pytest.mark.asyncio
+    async def test_anderson_disagree_unknown_thread_id_escalates(
+        self, tmp_path: Path,
+    ) -> None:
+        """If Anderson overrules a thread_id Smith never reported on, escalate."""
+        thread = _thread("PRRT_real")
+        smith_report = _report(ThreadOutcome(
+            thread_id="PRRT_real",
+            action="dismiss-not-applicable",
+            reasoning="misreads",
+        ))
+        anderson = FakeAndersonFactory()
+        anderson.register_fixer_review(
+            pr_number=891,
+            output=FixerReviewOutput(
+                mode="fixer-review",
+                thread_validations=[ThreadValidation(
+                    thread_id="PRRT_hallucinated",
+                    decision="disagree-must-fix",
+                    reason="anderson invented this id",
+                )],
+            ),
+        )
+        result = await smith_fixer_run(
+            input=_input(tmp_path),
+            llm=FakeLlmClient(agentic_session_script=[
+                ("Unresolved review threads", smith_report),
+            ]),
+            threads=[thread],
+            anderson_factory=anderson,
+            pusher=FakeGitPusher(),
+        )
+        assert result.dismiss_count == 1
+        assert len(result.escalations) == 1
+        assert result.escalations[0].thread_id == "PRRT_hallucinated"
+
+    @pytest.mark.asyncio
     async def test_fix_with_failed_push_returns_stuck(
         self, tmp_path: Path,
     ) -> None:

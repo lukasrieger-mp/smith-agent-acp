@@ -5,6 +5,8 @@ on the discriminated union.
 """
 from __future__ import annotations
 
+from typing import assert_never
+
 from smith_acp.protocol import (
     AndersonInput,
     AndersonOutput,
@@ -31,3 +33,5 @@ async def anderson_run(input: AndersonInput, llm: LlmClient) -> AndersonOutput:
             return await review_diff(input, llm)
         case FixerReviewInput():
             return await fixer_review_run(input, llm)
+        case _ as unreachable:
+            assert_never(unreachable)
