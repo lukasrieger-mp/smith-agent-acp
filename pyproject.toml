@@ -12,8 +12,8 @@ dependencies = [
     "httpx>=0.27",
     "watchfiles>=0.22",
     "structlog>=24.4",
-    # Pin uvicorn <0.45 because acp-sdk 1.0.3 references the removed
-    # uvicorn.config.LoopSetupType (renamed to LoopFactoryType in 0.45).
+    # Pin uvicorn <0.33 because acp-sdk 1.0.3 references the removed
+    # uvicorn.config.LoopSetupType (renamed to LoopFactoryType by 0.33).
     # Remove the upper bound once acp-sdk publishes a compatible release.
     "uvicorn<0.33",
 ]
