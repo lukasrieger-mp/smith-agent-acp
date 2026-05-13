@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
 
-**Goal:** Replace the per-thread dispatch architecture (Smith) and per-dismissal Anderson loop (which was the same anti-pattern at Anderson's layer) with two holistic agent sessions per fixer round: one Smith session that sees all unresolved threads and classifies + edits holistically, and one Anderson session that reviews Smith's full report against the worktree. Cap arithmetic, outcome accounting, push/quality-check decisions stay in code.
+**Goal:** Replace the per-thread dispatch architecture (Smith) and per-dismissal Anderson loop (which was the same anti-pattern at Anderson's layer) with holistic agent sessions. Every Anderson invocation — spec review, plan review, diff review, AND fixer review — runs as a full agentic session with maximum tool/skill freedom. Every Smith fixer invocation does the same. Cap arithmetic, outcome accounting, push/quality-check decisions stay in code.
 
 **Architectural principle (reaffirmed):**
 
@@ -22,9 +22,10 @@ The previous design constrained both. This phase removes the over-constraint.
 **Architectural changes:**
 1. New `LlmClient.run_agentic_session(*, system, user, cwd, output_type) -> T` — agentic session with full tool/plugin access, returns typed final JSON.
 2. New holistic types: `PrReviewReport` (Smith's per-thread decisions + edits), `FixerReviewInput`/`FixerReviewOutput` (Anderson's holistic validation), `ThreadOutcome`, `ThreadValidation`.
-3. Anderson gains a new mode: `fixer-review`. The old `triage` mode (per-dismissal) is deleted.
-4. smith_fixer_run is rewritten: one Smith session → one Anderson session → optional second Smith session for Anderson-overruled dismissals → quality check → push → typed outcome.
-5. `QualityChecker` Protocol + `FakeQualityChecker` + `SubprocessQualityChecker` (replaces what was buried inside `SubprocessFixApplier`).
+3. **All four Anderson modes upgrade to `run_agentic_session`**: spec, plan, diff, and fixer-review. The agent reads files, runs git, greps the codebase, invokes any skill it wants. No more pre-fetched diff text or pre-read artifacts.
+4. Anderson gains the `fixer-review` mode. The old `triage` mode (per-dismissal) is deleted.
+5. smith_fixer_run is rewritten: one Smith session → one Anderson session → optional second Smith session for Anderson-overruled dismissals → quality check → push → typed outcome.
+6. `QualityChecker` Protocol + `FakeQualityChecker` + `SubprocessQualityChecker` (replaces what was buried inside `SubprocessFixApplier`).
 
 **Code removed:**
 - `FixApplier` Protocol + `FakeFixApplier` + `SubprocessFixApplier` (Phase 8b T5)
@@ -38,7 +39,7 @@ The previous design constrained both. This phase removes the over-constraint.
 - `FixerOutcome`, `ImplementTicketOutcome`, `ThreadEscalation`, `ReviewThread`, `Finding`, `ReviewFindings`, `SpecReviewInput`, `PlanReviewInput`, `DiffReviewInput`
 - `decide_outcome` 4-way matrix, `render_convergence_summary`
 - `AndersonFactory` Protocol (signature unchanged: takes union, returns union)
-- Anderson's `spec_mode`, `plan_mode`, `diff_mode` (they're already holistic for their respective artifacts; keep using `.call()`)
+- Anderson's `spec_mode`, `plan_mode`, `diff_mode` semantics (same inputs, same `ReviewFindings` output) — but their *internals* upgrade from `llm.call()` to `llm.run_agentic_session()` so Anderson can read files, run git, use any skill during review
 - `GitPusher` Protocol + `SubprocessGitPusher` (Phase 8b T4)
 - `ThreadFetcher`, `ThreadResolver`, `SummaryCommentPoster` Protocols (Phase 8b T1-T3)
 - All of Phase 8a test guardrails
@@ -63,6 +64,9 @@ The previous design constrained both. This phase removes the over-constraint.
 | `src/smith_acp/protocol/triage_input.py` | Delete | Per-thread anti-pattern |
 | `src/smith_acp/protocol/triage_decision.py` | Delete | Per-thread anti-pattern |
 | `src/smith_acp/protocol/__init__.py` | Modify | Re-export new types; remove old |
+| `src/smith_acp/services/anderson/spec_mode.py` | Modify | Upgrade to `run_agentic_session` — Anderson reads + greps + skills |
+| `src/smith_acp/services/anderson/plan_mode.py` | Modify | Upgrade to `run_agentic_session` |
+| `src/smith_acp/services/anderson/diff_mode.py` | Modify | Upgrade to `run_agentic_session`; drop subprocess git-diff pre-fetch |
 | `src/smith_acp/services/anderson/fixer_review_mode.py` | Create | Anderson's holistic fixer review handler |
 | `src/smith_acp/services/anderson/triage_mode.py` | Delete | Replaced |
 | `src/smith_acp/services/anderson/run.py` | Modify | Dispatcher: route `fixer-review`, drop `triage` |
@@ -647,7 +651,154 @@ Note: `register_decision` is REMOVED entirely — no per-thread API.
 
 ---
 
-### Task 4: Anderson fixer-review-mode handler
+### Task 4: Upgrade spec/plan/diff Anderson modes to agentic sessions
+
+All three existing review modes get a uniform shape: each handler calls `llm.run_agentic_session` with a focused-but-permissive system prompt; the agent reads the artifact + worktree itself (via Read/Bash/Grep/Glob); diff_mode no longer pre-fetches git diff. Output type remains `ReviewFindings`.
+
+- [ ] **Files**:
+  - Modify: `src/smith_acp/services/anderson/spec_mode.py`
+  - Modify: `src/smith_acp/services/anderson/plan_mode.py`
+  - Modify: `src/smith_acp/services/anderson/diff_mode.py`
+  - Modify: `src/smith_acp/services/anderson/prompts.py` (rewrite the three system prompts to mention full tool access; drop the artifact-content interpolation)
+  - Modify: `tests/services/anderson/test_spec_mode.py`
+  - Modify: `tests/services/anderson/test_plan_mode.py`
+  - Modify: `tests/services/anderson/test_diff_mode.py`
+
+- [ ] **Updated `spec_mode.py`** (representative — plan_mode and diff_mode follow the same shape):
+
+```python
+"""spec_review_run — Anderson reviews a spec markdown file as an agentic session."""
+from __future__ import annotations
+
+from smith_acp.protocol import ReviewFindings, SpecReviewInput
+from smith_acp.services.anderson.prompts import (
+    ANDERSON_SPEC_REVIEW_SYSTEM_PROMPT,
+    build_spec_review_user_prompt,
+)
+from smith_acp.shared.llm_client import LlmClient
+
+
+async def spec_review_run(
+    input: SpecReviewInput, llm: LlmClient,
+) -> ReviewFindings:
+    """Run Anderson's spec-review session against target_repo."""
+    return await llm.run_agentic_session(
+        system=ANDERSON_SPEC_REVIEW_SYSTEM_PROMPT,
+        user=build_spec_review_user_prompt(input),
+        cwd=input.target_repo,
+        output_type=ReviewFindings,
+    )
+```
+
+- [ ] **Updated `prompts.py`** — three new system prompts (one per mode), all emphasising full tool/skill access:
+
+```python
+ANDERSON_SPEC_REVIEW_SYSTEM_PROMPT = """\
+You are Anderson, adversarially reviewing a technical specification.
+
+Your job: find what's wrong, vague, missing, or unsubstantiated.
+Default to questioning. Be specific.
+
+You have FULL tool and skill access:
+  - Read the spec at the given path
+  - Use Grep/Glob/Read to examine related code in the repository
+  - Use Bash to run any local check that validates an assumption
+  - Use any installed skill (elements-of-style for prose, debugging
+    for reasoning about bugs, etc.) that helps adversarial review
+
+Only report HIGH-CONFIDENCE issues (confidence 80-100). Empty findings
+is a valid output — don't invent findings to look thorough.
+
+Severity is one of {high, medium, low}; phase consumers focus on 'high'.
+
+When done, output a single JSON object matching the ReviewFindings
+schema. The JSON is the LAST thing you write — no prose after it.
+"""
+
+
+ANDERSON_PLAN_REVIEW_SYSTEM_PROMPT = """\
+You are Anderson, adversarially reviewing an implementation plan.
+
+Your job: find tasks that are too vague, missing dependencies,
+placeholder code, conflicting signatures across tasks, missing
+spec coverage. Default to questioning.
+
+You have FULL tool and skill access:
+  - Read the plan at the given path
+  - Read the spec it's implementing (the plan should reference it)
+  - Use Grep/Glob/Read to check whether referenced files/symbols exist
+  - Use any skill that helps (writing-plans for our conventions,
+    test-driven-development for verifying TDD discipline)
+
+Only report HIGH-CONFIDENCE issues. Empty findings is valid.
+
+When done, output a single JSON object matching the ReviewFindings
+schema. The JSON is the LAST thing you write.
+"""
+
+
+ANDERSON_DIFF_REVIEW_SYSTEM_PROMPT = """\
+You are Anderson, adversarially reviewing a diff produced by Smith.
+
+Your job: find bugs, regressions, missing tests, scope creep, broken
+patterns. Default to questioning.
+
+You have FULL tool and skill access:
+  - Run `git diff {git_range}` (and any other git command) via Bash
+    to inspect what changed
+  - Read the changed files + their callers + their tests
+  - Use Grep/Glob to find related code
+  - Run tests via Bash if useful
+  - Use any installed skill that helps
+
+Only report HIGH-CONFIDENCE issues. Empty findings is valid.
+
+When done, output a single JSON object matching the ReviewFindings
+schema. The JSON is the LAST thing you write.
+"""
+
+
+def build_spec_review_user_prompt(input: "SpecReviewInput") -> str:
+    return (
+        f"Review the spec at: {input.artifact_path}\n"
+        f"This is review round {input.round} of at most 3.\n"
+        f"Read the spec, examine the target repo for context, and report findings."
+    )
+
+
+def build_plan_review_user_prompt(input: "PlanReviewInput") -> str:
+    return (
+        f"Review the plan at: {input.artifact_path}\n"
+        f"This is review round {input.round} of at most 3.\n"
+        f"Read the plan (and its spec, which the plan should reference) "
+        f"and report findings."
+    )
+
+
+def build_diff_review_user_prompt(input: "DiffReviewInput") -> str:
+    return (
+        f"Review the diff at git_range: {input.git_range}\n"
+        f"Worktree: {input.worktree}\n"
+        f"Round: {input.round} of at most 3.\n"
+        f"Run `git diff {input.git_range}` and other git commands as "
+        f"needed. Examine the changed files and report findings."
+    )
+```
+
+Imports at the top of prompts.py: keep `from __future__ import annotations` and the typed-string-literal imports for SpecReviewInput etc.
+
+- [ ] **Updated `plan_mode.py` and `diff_mode.py`** — same shape as spec_mode (call `run_agentic_session` with the corresponding system prompt and user-prompt builder). `diff_mode.py` no longer runs `subprocess.run(["git", "diff", ...])` — that responsibility moves into the agent.
+
+- [ ] **Tests** — rewrite `test_spec_mode.py`, `test_plan_mode.py`, `test_diff_mode.py`:
+  - Use `FakeLlmClient(agentic_session_script=[(fragment, ReviewFindings(...))])`
+  - Drop any test that asserted on the pre-fetched git diff content (in diff_mode tests) — that work is now the agent's
+  - Keep the empty-findings and high-severity-finding-shape tests; just route through `agentic_session_script` instead of `call_script`
+
+- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T4: upgrade spec/plan/diff Anderson modes to agentic sessions".
+
+---
+
+### Task 5: Anderson fixer-review-mode handler
 
 - [ ] **Files**:
   - Create: `src/smith_acp/services/anderson/fixer_review_mode.py`
@@ -741,11 +892,11 @@ def build_fixer_review_prompt(input: FixerReviewInput) -> str:
 
 - [ ] **Test — `test_fixer_review_mode.py`**: use `FakeLlmClient` with a scripted `agentic_session_script` entry; assert the handler returns the canned output.
 
-- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T4: anderson fixer_review_mode".
+- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T5: anderson fixer_review_mode".
 
 ---
 
-### Task 5: Update anderson_run dispatcher + delete triage_mode
+### Task 6: Update anderson_run dispatcher + delete triage_mode
 
 - [ ] **Files**:
   - Modify: `src/smith_acp/services/anderson/run.py` (add fixer-review routing; drop triage)
@@ -771,11 +922,11 @@ async def anderson_run(input: AndersonInput, llm: LlmClient) -> AndersonOutput:
 
 The match-style is fine if preferred. pyright's exhaustiveness check protects against drift.
 
-- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T5: anderson dispatcher routes fixer-review; drop triage_mode".
+- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T6: anderson dispatcher routes fixer-review; drop triage_mode".
 
 ---
 
-### Task 6: QualityChecker Protocol + Fake + Subprocess
+### Task 7: QualityChecker Protocol + Fake + Subprocess
 
 - [ ] **Files**:
   - Create: `src/smith_acp/services/smith_fixer/quality_checker.py`
@@ -860,11 +1011,11 @@ class SubprocessQualityChecker:
 
 - [ ] **Test**: standard Protocol-conformance + Fake behavior + Subprocess pass/fail via `fp` fixture.
 
-- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T6: QualityChecker Protocol + Fake + Subprocess".
+- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T7: QualityChecker Protocol + Fake + Subprocess".
 
 ---
 
-### Task 7: Rewrite smith_fixer_run + tests
+### Task 8: Rewrite smith_fixer_run + tests
 
 - [ ] **Files**:
   - Modify: `src/smith_acp/services/smith_fixer/run.py`
@@ -1115,11 +1266,11 @@ async def smith_fixer_run(
 
 Tests use `FakeLlmClient(agentic_session_script=...)` to script the two Smith sessions + `FakeAndersonFactory.register_fixer_review` for the Anderson side.
 
-- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T7: smith_fixer_run holistic orchestrator".
+- [ ] **Verify + commit** with subject "Phase 4.5 P4.5-T8: smith_fixer_run holistic orchestrator".
 
 ---
 
-### Task 8: Delete dead code
+### Task 9: Delete dead code
 
 After T7 lands and all tests pass, sweep the obsolete modules:
 
@@ -1141,13 +1292,13 @@ After T7 lands and all tests pass, sweep the obsolete modules:
 
 - [ ] **Run full suite, pyright, ruff** — all clean.
 
-- [ ] **Commit** with subject "Phase 4.5 P4.5-T8: delete per-thread architecture (TriageInput/TriageDecision, fix_applier, triage_classifier, subprocess_fix_applier)".
+- [ ] **Commit** with subject "Phase 4.5 P4.5-T9: delete per-thread architecture (TriageInput/TriageDecision, fix_applier, triage_classifier, subprocess_fix_applier)".
 
 ---
 
-### Task 9: Phase-level review
+### Task 10: Phase-level review
 
-After T1-T8 land:
+After T1-T9 land:
 
 - [ ] `uv run pytest -q` — all green.
 - [ ] `uv run pyright src/ tests/` — clean.
@@ -1160,12 +1311,12 @@ After T1-T8 land:
 
 **Spec coverage.** Phase 4.5 delivers the holistic redesign:
 - Smith does one agentic session per round (max judgment).
-- Anderson does one agentic session per round (max adversarial judgment).
-- Per-thread dispatch and per-dismissal validation are gone.
+- Anderson does one agentic session per invocation, across ALL FOUR modes: spec, plan, diff, fixer-review. Anderson can read files, run git, use any skill — every time it's invoked.
+- Per-thread Smith dispatch and per-dismissal Anderson loop are gone.
 - Outcome accounting, cap arithmetic, push decision, escalation routing stay in code.
-- `decide_outcome`, `FixerOutcome`, `ThreadEscalation`, `ReviewFindings` (for spec/plan/diff) — all unchanged.
+- `decide_outcome`, `FixerOutcome`, `ThreadEscalation`, `ReviewFindings` — all unchanged.
 
-**Agent freedom.** `run_agentic_session` defaults to all-tools-all-plugins. System prompts STRONGLY RECOMMEND but never restrict. Smith can use any skill to think; Anderson can use any skill to critique.
+**Agent freedom.** `run_agentic_session` defaults to all-tools-all-plugins. System prompts STRONGLY RECOMMEND but never restrict. Smith can use any skill to think; Anderson can use any skill to critique. Anderson's spec/plan/diff/fixer-review modes all share the same maximum-freedom shape.
 
 **Test isolation.** All tests use `FakeLlmClient` (scripted agentic_session_script) for the LLM and `FakeAndersonFactory.register_fixer_review` for Anderson. No real claude-agent-sdk calls in tests. The Phase 8a guards are still the backstop.
 
