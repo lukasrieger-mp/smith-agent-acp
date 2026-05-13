@@ -1,7 +1,6 @@
 """Tests for anderson_run — top-level Anderson dispatcher."""
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,29 +10,11 @@ from smith_acp.protocol import (
     PlanReviewInput,
     ReviewFindings,
     SpecReviewInput,
-    TriageDecision,
-    TriageInput,
 )
-from smith_acp.services.anderson import plan_mode
 from smith_acp.services.anderson.run import anderson_run
-from smith_acp.services.anderson.spec_mode import _RawReview  # pyright: ignore[reportPrivateUsage]
-from smith_acp.services.anderson.triage_mode import (
-    _RawTriage,  # pyright: ignore[reportPrivateUsage]
-)
 from smith_acp.shared import FakeLlmClient
 
-
-def _init_repo(repo: Path) -> str:
-    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
-    (repo / "f.txt").write_text("a")
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
-    (repo / "f.txt").write_text("b")
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "change"], cwd=repo, check=True)
-    return "HEAD~1...HEAD"
+_EMPTY_REVIEW = ReviewFindings(mode="review", findings=[])
 
 
 class TestAndersonRun:
@@ -42,7 +23,7 @@ class TestAndersonRun:
         spec = tmp_path / "s.md"
         spec.write_text("# spec")
         msg = SpecReviewInput(mode="spec", artifact_path=spec, target_repo=tmp_path, round=1)
-        llm = FakeLlmClient(call_script=[("spec", _RawReview(findings=[]))])
+        llm = FakeLlmClient(agentic_session_script=[("spec", _EMPTY_REVIEW)])
         result = await anderson_run(msg, llm)
         assert isinstance(result, ReviewFindings)
 
@@ -51,39 +32,27 @@ class TestAndersonRun:
         plan = tmp_path / "p.md"
         plan.write_text("# plan")
         msg = PlanReviewInput(mode="plan", artifact_path=plan, target_repo=tmp_path, round=1)
-        llm = FakeLlmClient(call_script=[("plan", plan_mode._RawReview(findings=[]))])  # pyright: ignore[reportPrivateUsage]
+        llm = FakeLlmClient(agentic_session_script=[("plan", _EMPTY_REVIEW)])
         result = await anderson_run(msg, llm)
         assert isinstance(result, ReviewFindings)
 
     @pytest.mark.asyncio
     async def test_dispatches_diff(self, tmp_path: Path) -> None:
-        git_range = _init_repo(tmp_path)
         msg = DiffReviewInput(
             mode="diff",
-            git_range=git_range,
+            git_range="HEAD~1...HEAD",
             target_repo=tmp_path,
             worktree=tmp_path,
             round=1,
         )
-        llm = FakeLlmClient(call_script=[("diff", _RawReview(findings=[]))])
+        llm = FakeLlmClient(agentic_session_script=[("git_range", _EMPTY_REVIEW)])
         result = await anderson_run(msg, llm)
         assert isinstance(result, ReviewFindings)
 
+    @pytest.mark.skip(reason="triage routing removed in P4.5-T6")
     @pytest.mark.asyncio
     async def test_dispatches_triage(self, tmp_path: Path) -> None:
-        msg = TriageInput(
-            mode="triage",
-            thread_id="PRRT_x",
-            finding_summary="x",
-            proposed_action="dismiss-not-applicable",
-            smith_reasoning="x",
-            target_repo=tmp_path,
-            worktree=tmp_path,
-        )
-        llm = FakeLlmClient(call_script=[("dismiss", _RawTriage(decision="hold", reason="x"))])
-        result = await anderson_run(msg, llm)
-        assert isinstance(result, TriageDecision)
-        assert result.decision == "hold"
+        pass  # triage routing removed; test kept as placeholder for T6 cleanup
 
 
 class TestAndersonRunExportedFromServices:

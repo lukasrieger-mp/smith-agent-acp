@@ -263,15 +263,8 @@ class TestDispatcherWithRealAnderson:
         config: WatchdogConfig,
     ) -> None:
         """anderson_run can be invoked as a worker callable and returns ReviewFindings."""
-        from smith_acp.protocol import (
-            ReviewFindings,
-            SpecReviewInput,
-        )
+        from smith_acp.protocol import Finding, ReviewFindings, SpecReviewInput
         from smith_acp.services import anderson_run
-        from smith_acp.services.anderson.spec_mode import (
-            _RawFinding,  # pyright: ignore[reportPrivateUsage]
-            _RawReview,  # pyright: ignore[reportPrivateUsage]
-        )
         from smith_acp.shared import FakeLlmClient
 
         # Create a spec to review
@@ -285,17 +278,19 @@ class TestDispatcherWithRealAnderson:
         )
 
         # FakeLlmClient returns one high-confidence finding
-        llm = FakeLlmClient(call_script=[
-            ("Review the following spec", _RawReview(findings=[
-                _RawFinding(
+        canned = ReviewFindings(
+            mode="review",
+            findings=[
+                Finding(
                     severity="high",
                     confidence=85,
                     location="L1",
                     issue="vague",
                     suggestion="be specific",
                 ),
-            ])),
-        ])
+            ],
+        )
+        llm = FakeLlmClient(agentic_session_script=[("Review the spec at", canned)])
 
         # Invoke anderson_run directly — same way a future SubprocessWorkerSpawner
         # would dispatch it
