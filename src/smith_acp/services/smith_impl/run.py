@@ -58,6 +58,7 @@ async def smith_impl_run(
         brief_path = await enrich_brief(
             ticket_key=input.ticket_key,
             brief_dir=input.worktree,
+            target_repo=input.target_repo,
             llm=llm,
         )
         spec_path = await gate_spec(

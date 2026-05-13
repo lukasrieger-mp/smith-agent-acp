@@ -49,7 +49,7 @@ class TestSmithImplRun:
 
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
+            llm=FakeLlmClient(agentic_session_script=[
                 ("write the brief", _BriefDraft(body="# brief")),
             ]),
             skill_runner=FakeSkillRunner(script=[
@@ -98,7 +98,7 @@ class TestSmithImplRun:
 
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
+            llm=FakeLlmClient(agentic_session_script=[
                 ("write the brief", _BriefDraft(body="# brief")),
             ]),
             skill_runner=FakeSkillRunner(script=[
@@ -125,7 +125,7 @@ class TestSmithImplRun:
 
         result = await smith_impl_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
+            llm=FakeLlmClient(agentic_session_script=[
                 ("write the brief", _BriefDraft(body="# brief")),
             ]),
             skill_runner=FakeSkillRunner(script=[
