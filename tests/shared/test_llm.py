@@ -1,4 +1,4 @@
-"""Tests for the LlmClient Protocol and the FakeLlmClient / FakeSkillRunner."""
+"""Tests for the LlmClient Protocol and FakeLlmClient."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from smith_acp.shared import FakeLlmClient, FakeSkillRunner, LlmCallRecord
+from smith_acp.shared import FakeLlmClient, LlmCallRecord
 
 
 class ExampleOutput(BaseModel):
@@ -168,32 +168,3 @@ class TestFakeLlmClientRunAgenticSession:
         assert len(client.session_calls) == 1
 
 
-class TestFakeSkillRunner:
-    @pytest.mark.asyncio
-    async def test_returns_canned_artifact_path(self, tmp_path: Path) -> None:
-        artifact = tmp_path / "spec.md"
-        artifact.write_text("spec content")
-        runner = FakeSkillRunner(script=[("superpowers:brainstorming", artifact)])
-        result = await runner.invoke_skill(
-            name="superpowers:brainstorming",
-            input={"brief": "do thing"},
-        )
-        assert result == artifact
-
-    @pytest.mark.asyncio
-    async def test_unknown_skill_raises(self, tmp_path: Path) -> None:
-        runner = FakeSkillRunner(script=[("superpowers:brainstorming", tmp_path / "x.md")])
-        with pytest.raises(AssertionError, match="unexpected skill"):
-            await runner.invoke_skill(name="other:skill", input={})
-
-    @pytest.mark.asyncio
-    async def test_records_invocations(self, tmp_path: Path) -> None:
-        runner = FakeSkillRunner(script=[
-            ("superpowers:brainstorming", tmp_path / "a.md"),
-            ("superpowers:writing-plans", tmp_path / "b.md"),
-        ])
-        await runner.invoke_skill(name="superpowers:brainstorming", input={"x": 1})
-        await runner.invoke_skill(name="superpowers:writing-plans", input={"y": 2})
-        assert len(runner.invocations) == 2
-        assert runner.invocations[0].name == "superpowers:brainstorming"
-        assert runner.invocations[1].input == {"y": 2}
