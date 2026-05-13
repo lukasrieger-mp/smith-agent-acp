@@ -1,4 +1,4 @@
-"""Tests for smith_fixer_run — top-level fixer orchestrator."""
+"""Tests for smith_fixer_run — holistic fixer orchestrator."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,16 +7,15 @@ import pytest
 
 from smith_acp.protocol import (
     FixerOutcome,
+    FixerReviewOutput,
     FixPrRoundInput,
-    TriageDecision,
+    PrReviewReport,
+    ThreadOutcome,
+    ThreadValidation,
 )
-from smith_acp.services.smith_fixer.fix_applier import FakeFixApplier, FixOutcome
 from smith_acp.services.smith_fixer.git_pusher import FakeGitPusher
 from smith_acp.services.smith_fixer.review_thread import ReviewThread
 from smith_acp.services.smith_fixer.run import smith_fixer_run
-from smith_acp.services.smith_fixer.triage_classifier import (
-    _RawClassification,  # pyright: ignore[reportPrivateUsage]
-)
 from smith_acp.shared import FakeLlmClient
 from smith_acp.shared.anderson_factory import FakeAndersonFactory
 
@@ -40,15 +39,22 @@ def _thread(thread_id: str = "PRRT_x") -> ReviewThread:
     )
 
 
+def _report(*outcomes: ThreadOutcome) -> PrReviewReport:
+    return PrReviewReport(
+        thread_outcomes=list(outcomes),
+        files_edited=["src/foo.kt"] if outcomes else [],
+        summary="smith session summary",
+    )
+
+
 class TestSmithFixerRun:
     @pytest.mark.asyncio
     async def test_no_threads_returns_degenerate(self, tmp_path: Path) -> None:
         result = await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[]),
+            llm=FakeLlmClient(),
             threads=[],
             anderson_factory=FakeAndersonFactory(),
-            fix_applier=FakeFixApplier(),
             pusher=FakeGitPusher(),
         )
         assert isinstance(result, FixerOutcome)
@@ -57,16 +63,20 @@ class TestSmithFixerRun:
         assert result.dismiss_count == 0
 
     @pytest.mark.asyncio
-    async def test_one_fix_returns_continuing(self, tmp_path: Path) -> None:
+    async def test_smith_fixes_anderson_agrees_returns_continuing(
+        self, tmp_path: Path,
+    ) -> None:
         thread = _thread("PRRT_fix")
+        smith_report = _report(ThreadOutcome(
+            thread_id="PRRT_fix", action="fix", reasoning="real issue",
+        ))
         result = await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
-                ("classify", _RawClassification(action="fix", reasoning="real")),
+            llm=FakeLlmClient(agentic_session_script=[
+                ("Unresolved review threads", smith_report),
             ]),
             threads=[thread],
             anderson_factory=FakeAndersonFactory(),
-            fix_applier=FakeFixApplier(),
             pusher=FakeGitPusher(),
         )
         assert result.result == "continuing"
@@ -74,95 +84,125 @@ class TestSmithFixerRun:
         assert result.dismiss_count == 0
 
     @pytest.mark.asyncio
-    async def test_one_dismissal_drop_returns_converged(self, tmp_path: Path) -> None:
+    async def test_smith_dismisses_anderson_agrees_returns_converged(
+        self, tmp_path: Path,
+    ) -> None:
         thread = _thread("PRRT_dismiss")
-        anderson = FakeAndersonFactory()
-        anderson.register_decision(
+        smith_report = _report(ThreadOutcome(
             thread_id="PRRT_dismiss",
-            decision=TriageDecision(mode="triage", decision="drop", reason="ok"),
-        )
+            action="dismiss-not-applicable",
+            reasoning="comment misreads code",
+        ))
         result = await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
-                ("classify", _RawClassification(
-                    action="dismiss-not-applicable", reasoning="x",
-                )),
+            llm=FakeLlmClient(agentic_session_script=[
+                ("Unresolved review threads", smith_report),
             ]),
             threads=[thread],
-            anderson_factory=anderson,
-            fix_applier=FakeFixApplier(),
+            anderson_factory=FakeAndersonFactory(),
             pusher=FakeGitPusher(),
         )
         assert result.result == "converged"
-        assert result.dismiss_count == 1
         assert result.fix_count == 0
+        assert result.dismiss_count == 1
 
     @pytest.mark.asyncio
-    async def test_anderson_hold_converts_to_fix(self, tmp_path: Path) -> None:
-        """If Anderson holds a dismissal, the thread is treated as a fix."""
-        thread = _thread("PRRT_dismiss")
+    async def test_anderson_overrules_dismissal_triggers_overrule_session(
+        self, tmp_path: Path,
+    ) -> None:
+        """Smith dismisses; Anderson says disagree-must-fix → second Smith session."""
+        thread = _thread("PRRT_overruled")
+        primary_report = _report(ThreadOutcome(
+            thread_id="PRRT_overruled",
+            action="dismiss-not-applicable",
+            reasoning="misreads code",
+        ))
+        overrule_report = _report(ThreadOutcome(
+            thread_id="PRRT_overruled",
+            action="fix",
+            reasoning="anderson was right; fixed",
+        ))
         anderson = FakeAndersonFactory()
-        anderson.register_decision(
-            thread_id="PRRT_dismiss",
-            decision=TriageDecision(
-                mode="triage", decision="hold", reason="Smith's reasoning wrong",
+        anderson.register_fixer_review(
+            pr_number=891,
+            output=FixerReviewOutput(
+                mode="fixer-review",
+                thread_validations=[ThreadValidation(
+                    thread_id="PRRT_overruled",
+                    decision="disagree-must-fix",
+                    reason="the file IS in scope",
+                )],
             ),
         )
+        llm = FakeLlmClient(agentic_session_script=[
+            ("Unresolved review threads", primary_report),
+            ("Anderson overruled the following dismissals", overrule_report),
+        ])
         result = await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
-                ("classify", _RawClassification(
-                    action="dismiss-not-applicable", reasoning="x",
-                )),
-            ]),
+            llm=llm,
             threads=[thread],
             anderson_factory=anderson,
-            fix_applier=FakeFixApplier(),
             pusher=FakeGitPusher(),
         )
         assert result.result == "continuing"
         assert result.fix_count == 1
         assert result.dismiss_count == 0
+        assert len(llm.session_calls) == 2
 
     @pytest.mark.asyncio
-    async def test_anderson_escalate_records_escalation(self, tmp_path: Path) -> None:
+    async def test_anderson_escalates_records_escalation(
+        self, tmp_path: Path,
+    ) -> None:
         thread = _thread("PRRT_esc")
-        anderson = FakeAndersonFactory()
-        anderson.register_decision(
+        smith_report = _report(ThreadOutcome(
             thread_id="PRRT_esc",
-            decision=TriageDecision(
-                mode="triage", decision="escalate", reason="needs human",
+            action="dismiss-not-worth-it",
+            reasoning="not worth the regression",
+        ))
+        anderson = FakeAndersonFactory()
+        anderson.register_fixer_review(
+            pr_number=891,
+            output=FixerReviewOutput(
+                mode="fixer-review",
+                thread_validations=[ThreadValidation(
+                    thread_id="PRRT_esc",
+                    decision="escalate",
+                    reason="needs human judgment",
+                )],
             ),
         )
         result = await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
-                ("classify", _RawClassification(
-                    action="dismiss-not-applicable", reasoning="x",
-                )),
+            llm=FakeLlmClient(agentic_session_script=[
+                ("Unresolved review threads", smith_report),
             ]),
             threads=[thread],
             anderson_factory=anderson,
-            fix_applier=FakeFixApplier(),
             pusher=FakeGitPusher(),
         )
+        assert result.dismiss_count == 1
         assert len(result.escalations) == 1
         assert result.escalations[0].thread_id == "PRRT_esc"
-        assert result.dismiss_count == 1
+        assert result.escalations[0].reason == "needs human judgment"
 
     @pytest.mark.asyncio
-    async def test_fix_with_failed_push_returns_stuck(self, tmp_path: Path) -> None:
+    async def test_fix_with_failed_push_returns_stuck(
+        self, tmp_path: Path,
+    ) -> None:
         thread = _thread("PRRT_fix")
+        smith_report = _report(ThreadOutcome(
+            thread_id="PRRT_fix", action="fix", reasoning="real",
+        ))
         pusher = FakeGitPusher()
         pusher.fail_next("network blip")
         result = await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
-                ("classify", _RawClassification(action="fix", reasoning="real")),
+            llm=FakeLlmClient(agentic_session_script=[
+                ("Unresolved review threads", smith_report),
             ]),
             threads=[thread],
             anderson_factory=FakeAndersonFactory(),
-            fix_applier=FakeFixApplier(),
             pusher=pusher,
         )
         assert result.result == "stuck"
@@ -170,27 +210,48 @@ class TestSmithFixerRun:
         assert "network blip" in (result.reason or "")
 
     @pytest.mark.asyncio
-    async def test_fix_apply_failure_returns_stuck(self, tmp_path: Path) -> None:
-        """If a fix can't be applied (quality check failed), the round is stuck."""
-        thread = _thread("PRRT_fix")
-        applier = FakeFixApplier()
-        applier.register_outcome(
-            thread_id="PRRT_fix",
-            outcome=FixOutcome(
-                success=False,
-                quality_check_passed=False,
-                error_message="quality check failed",
-            ),
-        )
-        result = await smith_fixer_run(
+    async def test_dismiss_only_skips_push(self, tmp_path: Path) -> None:
+        """If no fixes happened, no push is attempted."""
+        thread = _thread("PRRT_dismiss")
+        smith_report = _report(ThreadOutcome(
+            thread_id="PRRT_dismiss",
+            action="dismiss-not-applicable",
+            reasoning="misreads",
+        ))
+        pusher = FakeGitPusher()
+        await smith_fixer_run(
             input=_input(tmp_path),
-            llm=FakeLlmClient(call_script=[
-                ("classify", _RawClassification(action="fix", reasoning="real")),
+            llm=FakeLlmClient(agentic_session_script=[
+                ("Unresolved review threads", smith_report),
             ]),
             threads=[thread],
             anderson_factory=FakeAndersonFactory(),
-            fix_applier=applier,
+            pusher=pusher,
+        )
+        assert pusher.calls == []
+
+    @pytest.mark.asyncio
+    async def test_smith_session_receives_holistic_prompt(
+        self, tmp_path: Path,
+    ) -> None:
+        """Smith's user prompt lists all threads with their bodies/ids."""
+        threads = [_thread("PRRT_a"), _thread("PRRT_b")]
+        smith_report = _report(
+            ThreadOutcome(thread_id="PRRT_a", action="fix", reasoning="x"),
+            ThreadOutcome(thread_id="PRRT_b", action="fix", reasoning="y"),
+        )
+        llm = FakeLlmClient(agentic_session_script=[
+            ("PRRT_a", smith_report),
+        ])
+        await smith_fixer_run(
+            input=_input(tmp_path),
+            llm=llm,
+            threads=threads,
+            anderson_factory=FakeAndersonFactory(),
             pusher=FakeGitPusher(),
         )
-        assert result.result == "stuck"
-        assert "quality check" in (result.reason or "").lower()
+        assert len(llm.session_calls) == 1
+        prompt = llm.session_calls[0].user
+        assert "PRRT_a" in prompt
+        assert "PRRT_b" in prompt
+        assert "finding text" in prompt
