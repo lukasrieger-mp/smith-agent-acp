@@ -21,7 +21,6 @@ from smith_acp.protocol import PrReviewReport
 from smith_acp.services.smith_fixer.review_thread import ReviewThread
 from smith_acp.shared.llm_client import LlmClient
 
-
 _SMITH_FIXER_SYSTEM_PROMPT = """\
 You are Smith, addressing reviewer feedback on a pull request.
 

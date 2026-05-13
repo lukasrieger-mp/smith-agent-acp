@@ -19,8 +19,6 @@ from smith_acp.protocol.spec_review_input import SpecReviewInput
 from smith_acp.protocol.thread_escalation import ThreadEscalation
 from smith_acp.protocol.thread_outcome import ThreadOutcome
 from smith_acp.protocol.thread_validation import ThreadValidation
-from smith_acp.protocol.triage_decision import TriageDecision
-from smith_acp.protocol.triage_input import TriageInput
 
 __all__ = [
     "AndersonInput",
@@ -41,6 +39,4 @@ __all__ = [
     "ThreadEscalation",
     "ThreadOutcome",
     "ThreadValidation",
-    "TriageDecision",
-    "TriageInput",
 ]
