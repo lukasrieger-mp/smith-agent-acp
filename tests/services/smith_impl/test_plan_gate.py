@@ -43,6 +43,33 @@ class TestGatePlan:
         assert result == plan_path
 
     @pytest.mark.asyncio
+    async def test_two_rounds_high_then_empty_returns_after_revision(
+        self, tmp_path: Path,
+    ) -> None:
+        plan_path = tmp_path / "docs/plan.md"
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-1", _PlanSessionOutput(artifact_path=str(plan_path))),
+            ("Anderson's findings", _PlanSessionOutput(artifact_path=str(plan_path))),
+        ])
+        anderson = FakeAndersonFactory()
+        anderson.register_review_queue(
+            mode="plan",
+            findings_list=[
+                ReviewFindings(mode="review", findings=[_finding()]),
+                ReviewFindings(mode="review", findings=[]),
+            ],
+        )
+        result = await gate_plan(
+            spec_path=tmp_path / "spec.md",
+            ticket_key="APP-1",
+            target_repo=tmp_path,
+            llm=llm,
+            anderson_factory=anderson,
+        )
+        assert result == plan_path
+        assert len(llm.session_calls) == 2
+
+    @pytest.mark.asyncio
     async def test_three_rounds_still_high_raises_stuck(
         self, tmp_path: Path,
     ) -> None:
