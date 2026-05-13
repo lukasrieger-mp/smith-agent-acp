@@ -1,41 +1,57 @@
-"""gate_plan — invoke superpowers:writing-plans, then Anderson plan-mode loop."""
+"""gate_plan — drive run_plan_session through Anderson's review loop."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from smith_acp.protocol import AndersonInput, PlanReviewInput
+from smith_acp.protocol import AndersonInput, Finding, PlanReviewInput
 from smith_acp.services.smith_impl.anderson_loop import gate_with_anderson_loop
-from smith_acp.services.smith_impl.revise_artifact import ReviseArtifactFn
+from smith_acp.services.smith_impl.plan_session import run_plan_session
 from smith_acp.shared.anderson_factory import AndersonFactory
-from smith_acp.shared.skill_runner import SkillRunner
+from smith_acp.shared.llm_client import LlmClient
 
 
 async def gate_plan(
     *,
     spec_path: Path,
+    ticket_key: str,
     target_repo: Path,
-    skill_runner: SkillRunner,
+    llm: LlmClient,
     anderson_factory: AndersonFactory,
-    reviser: ReviseArtifactFn,
 ) -> Path:
-    """Produce a converged plan markdown artifact."""
-    plan_path = await skill_runner.invoke_skill(
-        name="superpowers:writing-plans",
-        input={"spec": spec_path.read_text()},
-    )
+    """Produce a converged implementation plan."""
+    captured: list[Path | None] = [None]
+
+    async def session_fn(
+        prior_findings: list[Finding] | None,
+        round_num: int,
+        prior_artifact: Path | None,
+    ) -> Path:
+        plan_path = await run_plan_session(
+            spec_path=spec_path,
+            ticket_key=ticket_key,
+            target_repo=target_repo,
+            prior_artifact_path=prior_artifact,
+            prior_findings=prior_findings,
+            round_num=round_num,
+            llm=llm,
+        )
+        captured[0] = plan_path
+        return plan_path
 
     def build_input(round_num: int) -> AndersonInput:
+        artifact = captured[0] or spec_path.parent
         return PlanReviewInput(
             mode="plan",
-            artifact_path=plan_path,
+            artifact_path=artifact,
             target_repo=target_repo,
             round=round_num,
         )
 
-    return await gate_with_anderson_loop(
+    result = await gate_with_anderson_loop(
         gate_name="plan",
-        artifact_path=plan_path,
-        build_input=build_input,
+        session_fn=session_fn,
+        build_review_input=build_input,
         anderson_factory=anderson_factory,
-        reviser=reviser,
     )
+    assert result is not None, "plan_gate must return a Path"
+    return result

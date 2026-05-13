@@ -5,32 +5,64 @@ from pathlib import Path
 
 import pytest
 
+from smith_acp.protocol import Finding, ReviewFindings
+from smith_acp.services.smith_impl.gate_stuck_error import GateStuckError
 from smith_acp.services.smith_impl.plan_gate import gate_plan
-from smith_acp.services.smith_impl.revise_artifact import FakeReviseArtifact
-from smith_acp.shared import FakeSkillRunner
+from smith_acp.services.smith_impl.plan_session import (
+    _PlanSessionOutput,  # pyright: ignore[reportPrivateUsage]
+)
+from smith_acp.shared import FakeLlmClient
 from smith_acp.shared.anderson_factory import FakeAndersonFactory
+
+
+def _finding() -> Finding:
+    return Finding(
+        severity="high",
+        confidence=90,
+        location="docs/plan.md",
+        issue="task 3 missing test step",
+        suggestion="add a failing-test step before the implementation step",
+    )
 
 
 class TestGatePlan:
     @pytest.mark.asyncio
-    async def test_invokes_writing_plans_and_returns_converged_path(
+    async def test_one_round_returns_plan_path(self, tmp_path: Path) -> None:
+        plan_path = tmp_path / "docs/plan.md"
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-1", _PlanSessionOutput(artifact_path=str(plan_path))),
+        ])
+        anderson = FakeAndersonFactory()
+        result = await gate_plan(
+            spec_path=tmp_path / "spec.md",
+            ticket_key="APP-1",
+            target_repo=tmp_path,
+            llm=llm,
+            anderson_factory=anderson,
+        )
+        assert result == plan_path
+
+    @pytest.mark.asyncio
+    async def test_three_rounds_still_high_raises_stuck(
         self, tmp_path: Path,
     ) -> None:
-        spec = tmp_path / "spec.md"
-        spec.write_text("# spec")
-        plan = tmp_path / "plan.md"
-        plan.write_text("# plan")
-
-        runner = FakeSkillRunner(script=[("superpowers:writing-plans", plan)])
+        plan_path = tmp_path / "docs/plan.md"
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-1", _PlanSessionOutput(artifact_path=str(plan_path))),
+            ("Anderson's findings", _PlanSessionOutput(artifact_path=str(plan_path))),
+            ("Anderson's findings", _PlanSessionOutput(artifact_path=str(plan_path))),
+        ])
         anderson = FakeAndersonFactory()
-
-        result = await gate_plan(
-            spec_path=spec,
-            target_repo=tmp_path,
-            skill_runner=runner,
-            anderson_factory=anderson,
-            reviser=FakeReviseArtifact(),
+        anderson.register_review(
+            mode="plan",
+            findings=ReviewFindings(mode="review", findings=[_finding()]),
         )
-        assert result == plan
-        assert len(runner.invocations) == 1
-        assert runner.invocations[0].name == "superpowers:writing-plans"
+        with pytest.raises(GateStuckError) as exc_info:
+            await gate_plan(
+                spec_path=tmp_path / "spec.md",
+                ticket_key="APP-1",
+                target_repo=tmp_path,
+                llm=llm,
+                anderson_factory=anderson,
+            )
+        assert exc_info.value.gate == "plan"
