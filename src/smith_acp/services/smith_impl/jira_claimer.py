@@ -9,7 +9,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from smith_acp.shared.acli import _read_labels, _run_acli  # pyright: ignore[reportPrivateUsage]
+from smith_acp.shared.acli import read_jira_labels, run_acli
 
 
 class ClaimOutcome(BaseModel):
@@ -67,14 +67,14 @@ class AcliJiraClaimer:
 
     async def claim(self, *, ticket_key: str) -> ClaimOutcome:
         try:
-            current_labels = await _read_labels(ticket_key)
+            current_labels = await read_jira_labels(ticket_key)
         except RuntimeError as e:
             return ClaimOutcome(
                 success=False,
                 error_message=f"label read failed: {e}",
             )
 
-        rc, _, stderr = await _run_acli(
+        rc, _, stderr = await run_acli(
             "jira", "workitem", "transition",
             "--key", ticket_key,
             "--status", self._target_status,
@@ -90,7 +90,7 @@ class AcliJiraClaimer:
             return ClaimOutcome(success=True)
 
         merged = ",".join([*current_labels, self._smith_label])
-        rc, _, stderr = await _run_acli(
+        rc, _, stderr = await run_acli(
             "jira", "workitem", "edit",
             "--key", ticket_key,
             "--labels", merged,

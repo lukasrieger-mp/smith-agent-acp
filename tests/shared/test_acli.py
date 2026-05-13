@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from pytest_subprocess.fake_process import FakeProcess
 
-from smith_acp.shared.acli import _read_labels, _run_acli  # pyright: ignore[reportPrivateUsage]
+from smith_acp.shared.acli import read_jira_labels, run_acli
 
 
 class TestRunAcli:
@@ -18,7 +18,7 @@ class TestRunAcli:
             stderr="",
             returncode=0,
         )
-        rc, stdout, stderr = await _run_acli(
+        rc, stdout, stderr = await run_acli(
             "jira", "workitem", "view", "--key", "APP-1",
         )
         assert rc == 0
@@ -33,7 +33,7 @@ class TestRunAcli:
             stderr="not found",
             returncode=2,
         )
-        rc, _, stderr = await _run_acli("jira", "workitem", "view", "--key", "X")
+        rc, _, stderr = await run_acli("jira", "workitem", "view", "--key", "X")
         assert rc == 2
         assert "not found" in stderr
 
@@ -49,7 +49,7 @@ class TestReadLabels:
             stdout='{"fields": {"labels": ["bug", "frontend"]}}',
             returncode=0,
         )
-        labels = await _read_labels("APP-1")
+        labels = await read_jira_labels("APP-1")
         assert labels == ["bug", "frontend"]
 
     @pytest.mark.asyncio
@@ -62,7 +62,7 @@ class TestReadLabels:
             stdout='{"fields": {"labels": []}}',
             returncode=0,
         )
-        labels = await _read_labels("APP-1")
+        labels = await read_jira_labels("APP-1")
         assert labels == []
 
     @pytest.mark.asyncio
@@ -77,7 +77,7 @@ class TestReadLabels:
             stdout='{"fields": {}}',
             returncode=0,
         )
-        labels = await _read_labels("APP-1")
+        labels = await read_jira_labels("APP-1")
         assert labels == []
 
     @pytest.mark.asyncio
@@ -94,4 +94,4 @@ class TestReadLabels:
             returncode=2,
         )
         with pytest.raises(RuntimeError, match="acli view failed"):
-            await _read_labels("BAD")
+            await read_jira_labels("BAD")

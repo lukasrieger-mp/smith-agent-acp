@@ -92,10 +92,19 @@ class TestSubprocessPrOpener:
             title="t",
             body="b",
         )
-        calls = list(fp.calls)
-        assert len(calls) == 1
-        argv = list(calls[0])
-        assert "--draft" in argv, (
+        # The registration above includes `--draft`. If SubprocessPrOpener
+        # ever stops passing it, pytest-subprocess will fail to match and
+        # raise — that's the real guarantee. The assertion below is a
+        # belt-and-suspenders documentation check.
+        expected_argv = [
+            "gh", "pr", "create",
+            "--draft",
+            "--base", "main",
+            "--title", "t",
+            "--body", "b",
+            "--label", "smith-authored",
+        ]
+        assert expected_argv in fp.calls, (
             "SubprocessPrOpener must always pass --draft; "
             "see feedback_smith_acp_always_draft_pr memory"
         )
@@ -125,6 +134,12 @@ class TestSubprocessPrOpener:
             title="t",
             body="b",
         )
-        calls = list(fp.calls)
-        argv = list(calls[0])
-        assert "smith-authored" in argv
+        expected_argv = [
+            "gh", "pr", "create",
+            "--draft",
+            "--base", "main",
+            "--title", "t",
+            "--body", "b",
+            "--label", "smith-authored",
+        ]
+        assert expected_argv in fp.calls

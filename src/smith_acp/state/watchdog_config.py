@@ -24,4 +24,5 @@ class WatchdogConfig(BaseModel):
     jira_sprint_field: str = "customfield_10020"
     jira_eligible_status: str = "Ready for Development"
     jira_claim_status: str = "In Progress"
+    jira_max_story_points: int = Field(default=2, ge=1, le=13)
     polling_minutes: int = Field(default=30, ge=1, le=1440)

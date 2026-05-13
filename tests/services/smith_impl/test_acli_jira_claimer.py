@@ -35,7 +35,17 @@ class TestAcliJiraClaimer:
         )
         result = await _claimer().claim(ticket_key="APP-1")
         assert result.success
-        assert len(list(fp.calls)) == 3
+        # All three expected commands were registered and consumed.
+        view_argv = ["acli", "jira", "workitem", "view", "--key", "APP-1",
+                     "--fields", "labels", "--json"]
+        transition_argv = ["acli", "jira", "workitem", "transition",
+                           "--key", "APP-1", "--status", "In Progress", "--yes"]
+        edit_argv = ["acli", "jira", "workitem", "edit",
+                     "--key", "APP-1",
+                     "--labels", "frontend,smith-implementing", "--yes"]
+        assert view_argv in fp.calls
+        assert transition_argv in fp.calls
+        assert edit_argv in fp.calls
 
     @pytest.mark.asyncio
     async def test_label_already_present_skips_edit(
@@ -55,7 +65,10 @@ class TestAcliJiraClaimer:
         result = await _claimer().claim(ticket_key="APP-1")
         assert result.success
         # Only two acli commands ran — the edit was skipped.
-        assert len(list(fp.calls)) == 2
+        edit_argv = ["acli", "jira", "workitem", "edit",
+                     "--key", "APP-1",
+                     "--labels", "smith-implementing", "--yes"]
+        assert edit_argv not in fp.calls
 
     @pytest.mark.asyncio
     async def test_transition_failure_returns_outcome(
@@ -91,7 +104,9 @@ class TestAcliJiraClaimer:
         assert not result.success
         assert "label read failed" in (result.error_message or "")
         # No transition attempted.
-        assert len(list(fp.calls)) == 1
+        transition_argv = ["acli", "jira", "workitem", "transition",
+                           "--key", "BAD", "--status", "In Progress", "--yes"]
+        assert transition_argv not in fp.calls
 
     @pytest.mark.asyncio
     async def test_empty_labels_list_doesnt_break_csv(
