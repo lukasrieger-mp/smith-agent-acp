@@ -61,4 +61,7 @@ ignore = ["ANN401"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-addopts = "--disable-socket --allow-unix-socket"
+addopts = "--disable-socket --allow-unix-socket -m 'not integration'"
+markers = [
+    "integration: end-to-end tests that spawn real subprocesses (excluded by default; run with `uv run pytest -m integration`)",
+]
