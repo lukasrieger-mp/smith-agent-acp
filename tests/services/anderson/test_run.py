@@ -7,9 +7,14 @@ import pytest
 
 from smith_acp.protocol import (
     DiffReviewInput,
+    FixerReviewInput,
+    FixerReviewOutput,
     PlanReviewInput,
+    PrReviewReport,
     ReviewFindings,
     SpecReviewInput,
+    ThreadOutcome,
+    ThreadValidation,
 )
 from smith_acp.services.anderson.run import anderson_run
 from smith_acp.shared import FakeLlmClient
@@ -49,10 +54,36 @@ class TestAndersonRun:
         result = await anderson_run(msg, llm)
         assert isinstance(result, ReviewFindings)
 
-    @pytest.mark.skip(reason="triage routing removed in P4.5-T6")
     @pytest.mark.asyncio
-    async def test_dispatches_triage(self, tmp_path: Path) -> None:
-        pass  # triage routing removed; test kept as placeholder for T6 cleanup
+    async def test_dispatches_fixer_review(self, tmp_path: Path) -> None:
+        """anderson_run routes FixerReviewInput to fixer_review_run."""
+        msg = FixerReviewInput(
+            mode="fixer-review",
+            pr_number=891,
+            smith_report=PrReviewReport(
+                thread_outcomes=[
+                    ThreadOutcome(
+                        thread_id="t1", action="fix", reasoning="real bug",
+                    ),
+                ],
+                files_edited=["src/foo.py"],
+                summary="x",
+            ),
+            target_repo=tmp_path,
+            worktree=tmp_path,
+        )
+        canned = FixerReviewOutput(
+            mode="fixer-review",
+            thread_validations=[
+                ThreadValidation(
+                    thread_id="t1", decision="agree-fix", reason="ok",
+                ),
+            ],
+        )
+        llm = FakeLlmClient(agentic_session_script=[("Smith's report", canned)])
+        result = await anderson_run(msg, llm)
+        assert isinstance(result, FixerReviewOutput)
+        assert result.thread_validations[0].decision == "agree-fix"
 
 
 class TestAndersonRunExportedFromServices:
