@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TypeVar
 
 import claude_agent_sdk
 from claude_agent_sdk import (
@@ -20,7 +20,7 @@ class AnthropicLlmClient:
     """Production LlmClient backed by claude-agent-sdk.
 
     Constructed once per worker process with the desired model. Each
-    .call() / .invoke_skill() routes through the Agent SDK.
+    .call() / .run_agentic_session() routes through the Agent SDK.
 
     Important: this class is NOT exercised against the real Anthropic
     API in unit tests. Workers that use it inject FakeLlmClient in
@@ -84,17 +84,46 @@ class AnthropicLlmClient:
         raw_text = "".join(text_parts)
         return output_type.model_validate_json(raw_text)
 
-    async def invoke_skill(
+    async def run_agentic_session(
         self,
         *,
-        name: str,
-        input: dict[str, Any],
-    ) -> Path:
-        """Invoke a superpowers skill via the Agent SDK plugin loader.
+        system: str,
+        user: str,
+        cwd: Path,
+        output_type: type[T],
+    ) -> T:
+        """Run a full agentic session with tool/plugin access.
 
-        Phase 2 ships this method as a stub raising NotImplementedError —
-        wiring lands in Phase 5 when smith-impl first needs it.
+        The agent is given the full system prompt augmented with a schema
+        instruction, then allowed to use all available tools and plugins.
+        The LAST AssistantMessage text is parsed as the final JSON output.
         """
-        raise NotImplementedError(
-            "AnthropicLlmClient.invoke_skill wiring lands in Phase 5"
+        schema_json = json.dumps(output_type.model_json_schema())
+        full_system = (
+            f"{system}\n\n"
+            "When you have completed your work, output a single JSON object "
+            "matching this schema as your final message. The JSON must be the "
+            "LAST thing you write — no prose or commentary after it.\n\n"
+            f"Schema:\n{schema_json}"
         )
+        options = ClaudeAgentOptions(
+            system_prompt=full_system,
+            model=self.model,
+            cwd=str(cwd),
+            # tools and plugins unset → SDK defaults (all available)
+        )
+
+        last_assistant_text = ""
+        async for message in claude_agent_sdk.query(prompt=user, options=options):
+            if isinstance(message, AssistantMessage):
+                text_blocks = [
+                    b.text for b in message.content if isinstance(b, TextBlock)
+                ]
+                if text_blocks:
+                    last_assistant_text = "".join(text_blocks)
+
+        if not last_assistant_text:
+            raise RuntimeError(
+                "agentic session produced no final assistant text"
+            )
+        return output_type.model_validate_json(last_assistant_text)

@@ -10,6 +10,7 @@ for the mocking strategy.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import claude_agent_sdk
@@ -210,8 +211,162 @@ class TestAnthropicLlmClient:
                 system="sys", user="usr", output_type=_ExampleOutput
             )
 
+class TestAnthropicLlmClientRunAgenticSession:
     @pytest.mark.asyncio
-    async def test_invoke_skill_raises_not_implemented(self) -> None:
+    async def test_returns_typed_output(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        async def fake_query(
+            *,
+            prompt: str,
+            options: ClaudeAgentOptions | None = None,
+            transport: Any = None,
+        ) -> AsyncIterator[Message]:
+            yield AssistantMessage(
+                content=[TextBlock(text='{"summary": "done", "confidence": 99}')],
+                model="claude-opus-4-7",
+            )
+
+        monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
         client = AnthropicLlmClient()
-        with pytest.raises(NotImplementedError, match="Phase 5"):
-            await client.invoke_skill(name="superpowers:brainstorming", input={})
+        result = await client.run_agentic_session(
+            system="sys", user="do the work", cwd=tmp_path, output_type=_ExampleOutput
+        )
+        assert result == _ExampleOutput(summary="done", confidence=99)
+
+    @pytest.mark.asyncio
+    async def test_uses_last_assistant_message(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Only the LAST AssistantMessage text is parsed as final output."""
+
+        async def fake_query(
+            *,
+            prompt: str,
+            options: ClaudeAgentOptions | None = None,
+            transport: Any = None,
+        ) -> AsyncIterator[Message]:
+            yield AssistantMessage(
+                content=[TextBlock(text="I am doing some intermediate work here...")],
+                model="claude-opus-4-7",
+            )
+            yield AssistantMessage(
+                content=[TextBlock(text='{"summary": "final", "confidence": 77}')],
+                model="claude-opus-4-7",
+            )
+
+        monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
+        client = AnthropicLlmClient()
+        result = await client.run_agentic_session(
+            system="sys", user="do work", cwd=tmp_path, output_type=_ExampleOutput
+        )
+        assert result == _ExampleOutput(summary="final", confidence=77)
+
+    @pytest.mark.asyncio
+    async def test_passes_cwd_to_options(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        async def fake_query(
+            *,
+            prompt: str,
+            options: ClaudeAgentOptions | None = None,
+            transport: Any = None,
+        ) -> AsyncIterator[Message]:
+            captured["options"] = options
+            yield AssistantMessage(
+                content=[TextBlock(text='{"summary": "x", "confidence": 1}')],
+                model="claude-opus-4-7",
+            )
+
+        monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
+        worktree = tmp_path / "my-worktree"
+        worktree.mkdir()
+
+        client = AnthropicLlmClient()
+        await client.run_agentic_session(
+            system="sys", user="do work", cwd=worktree, output_type=_ExampleOutput
+        )
+
+        opts = captured["options"]
+        assert isinstance(opts, ClaudeAgentOptions)
+        assert opts.cwd == str(worktree)
+
+    @pytest.mark.asyncio
+    async def test_does_not_set_tools_kwarg(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Agentic mode leaves tools unset (SDK default) — NOT []."""
+        captured: dict[str, Any] = {}
+
+        async def fake_query(
+            *,
+            prompt: str,
+            options: ClaudeAgentOptions | None = None,
+            transport: Any = None,
+        ) -> AsyncIterator[Message]:
+            captured["options"] = options
+            yield AssistantMessage(
+                content=[TextBlock(text='{"summary": "x", "confidence": 1}')],
+                model="claude-opus-4-7",
+            )
+
+        monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
+        client = AnthropicLlmClient()
+        await client.run_agentic_session(
+            system="sys", user="do work", cwd=tmp_path, output_type=_ExampleOutput
+        )
+
+        opts = captured["options"]
+        assert isinstance(opts, ClaudeAgentOptions)
+        # tools must NOT be [] (that would disable all tools)
+        assert opts.tools != []
+
+    @pytest.mark.asyncio
+    async def test_empty_stream_raises_runtime_error(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        async def fake_query(
+            *,
+            prompt: str,
+            options: ClaudeAgentOptions | None = None,
+            transport: Any = None,
+        ) -> AsyncIterator[Message]:
+            if False:  # pragma: no cover
+                yield  # pyright: ignore[reportUnreachable]
+
+        monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
+        client = AnthropicLlmClient()
+        with pytest.raises(RuntimeError, match="no final assistant text"):
+            await client.run_agentic_session(
+                system="sys", user="do work", cwd=tmp_path, output_type=_ExampleOutput
+            )
+
+    @pytest.mark.asyncio
+    async def test_malformed_json_raises_validation_error(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        async def fake_query(
+            *,
+            prompt: str,
+            options: ClaudeAgentOptions | None = None,
+            transport: Any = None,
+        ) -> AsyncIterator[Message]:
+            yield AssistantMessage(
+                content=[TextBlock(text="this is not JSON at all")],
+                model="claude-opus-4-7",
+            )
+
+        monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
+        client = AnthropicLlmClient()
+        with pytest.raises(ValidationError):
+            await client.run_agentic_session(
+                system="sys", user="do work", cwd=tmp_path, output_type=_ExampleOutput
+            )
