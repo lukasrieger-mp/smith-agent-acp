@@ -23,6 +23,9 @@ dev = [
     "pytest-cov>=5",
     "respx>=0.21",
     "freezegun>=1.5",
+    "pytest-socket>=0.7.0",
+    "pytest-subprocess>=1.6.0",
+    "pytest-mock>=3.15.1",
 ]
 
 [project.scripts]
@@ -54,3 +57,4 @@ ignore = ["ANN401"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+addopts = "--disable-socket --allow-unix-socket"
