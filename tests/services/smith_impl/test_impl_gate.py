@@ -8,9 +8,7 @@ import pytest
 from smith_acp.protocol import Finding, ReviewFindings
 from smith_acp.services.smith_impl.gate_stuck_error import GateStuckError
 from smith_acp.services.smith_impl.impl_gate import gate_impl
-from smith_acp.services.smith_impl.impl_session import (
-    _ImplSessionOutput,  # pyright: ignore[reportPrivateUsage]
-)
+from smith_acp.services.smith_impl.impl_session import ImplSessionOutput
 from smith_acp.services.smith_impl.worktree_baseliner import FakeWorktreeBaseliner
 from smith_acp.shared import FakeLlmClient
 from smith_acp.shared.anderson_factory import FakeAndersonFactory
@@ -26,8 +24,13 @@ def _finding() -> Finding:
     )
 
 
-def _impl_output() -> _ImplSessionOutput:
-    return _ImplSessionOutput(summary="done", files_edited=["src/foo.py"])
+def _impl_output() -> ImplSessionOutput:
+    return ImplSessionOutput(
+        summary="done",
+        files_edited=["src/foo.py"],
+        pr_title="[APP-1] test",
+        pr_body="# Summary",
+    )
 
 
 class TestGateImpl:

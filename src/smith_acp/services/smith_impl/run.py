@@ -68,7 +68,7 @@ async def smith_impl_run(
             llm=llm,
             anderson_factory=anderson_factory,
         )
-        await gate_impl(
+        impl_output = await gate_impl(
             plan_path=plan_path,
             ticket_key=input.ticket_key,
             target_repo=input.target_repo,
@@ -91,6 +91,8 @@ async def smith_impl_run(
         spec_path=spec_path,
         plan_path=plan_path,
         opener=pr_opener,
+        title=impl_output.pr_title,
+        body=impl_output.pr_body,
     )
     if not pr_outcome.success:
         return ImplementTicketOutcome(

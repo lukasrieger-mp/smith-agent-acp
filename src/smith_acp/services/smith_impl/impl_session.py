@@ -2,7 +2,9 @@
 
 One agentic session per round. The agent reads the plan, makes edits in
 the worktree, and (if not confident) iterates ./quality-check.sh until
-clean. Returns None — the worktree is the artifact.
+clean. Returns the typed session output containing summary + files_edited
++ pr_title + pr_body. The worktree IS the artifact for the diff review;
+the typed output drives downstream PR construction.
 
 The `confident` flag picks the system prompt:
   - default: instructs the agent to run ./quality-check.sh and iterate
@@ -24,12 +26,14 @@ from smith_acp.services.smith_impl.prompts import (
 from smith_acp.shared.llm_client import LlmClient
 
 
-class _ImplSessionOutput(BaseModel):
+class ImplSessionOutput(BaseModel):
     """Smith's reply from one impl session."""
     model_config = STRICT_CONFIG
 
     summary: str = Field(default="")
     files_edited: list[str] = Field(default_factory=lambda: [])
+    pr_title: str = Field(..., min_length=1)
+    pr_body: str = Field(..., min_length=1)
 
 
 async def run_impl_session(
@@ -41,7 +45,7 @@ async def run_impl_session(
     prior_findings: list[Finding] | None,
     round_num: int,
     llm: LlmClient,
-) -> None:
+) -> ImplSessionOutput:
     """Run one round of Smith's impl session. The worktree IS the artifact."""
     system = (
         IMPL_SYSTEM_PROMPT_CONFIDENT if confident else IMPL_SYSTEM_PROMPT_DEFAULT
@@ -53,10 +57,9 @@ async def run_impl_session(
         prior_findings=prior_findings,
         round_num=round_num,
     )
-    await llm.run_agentic_session(
+    return await llm.run_agentic_session(
         system=system,
         user=user_prompt,
         cwd=worktree,
-        output_type=_ImplSessionOutput,
+        output_type=ImplSessionOutput,
     )
-    return None

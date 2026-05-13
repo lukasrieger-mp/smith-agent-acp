@@ -7,7 +7,7 @@ import pytest
 
 from smith_acp.protocol import Finding
 from smith_acp.services.smith_impl.impl_session import (
-    _ImplSessionOutput,  # pyright: ignore[reportPrivateUsage]
+    ImplSessionOutput,
     run_impl_session,
 )
 from smith_acp.shared import FakeLlmClient
@@ -23,8 +23,13 @@ def _finding() -> Finding:
     )
 
 
-def _output() -> _ImplSessionOutput:
-    return _ImplSessionOutput(summary="done", files_edited=["src/foo.py"])
+def _output() -> ImplSessionOutput:
+    return ImplSessionOutput(
+        summary="done",
+        files_edited=["src/foo.py"],
+        pr_title="[APP-42] test",
+        pr_body="# Summary\n\nbody",
+    )
 
 
 class TestRunImplSession:
@@ -78,7 +83,7 @@ class TestRunImplSession:
         assert "Anderson's findings from round 1" in prompt
 
     @pytest.mark.asyncio
-    async def test_returns_none(self, tmp_path: Path) -> None:
+    async def test_returns_typed_session_output(self, tmp_path: Path) -> None:
         llm = FakeLlmClient(agentic_session_script=[("APP-1", _output())])
         result = await run_impl_session(
             plan_path=tmp_path / "p.md",
@@ -89,4 +94,5 @@ class TestRunImplSession:
             round_num=1,
             llm=llm,
         )
-        assert result is None
+        assert result.pr_title == "[APP-42] test"
+        assert result.summary == "done"

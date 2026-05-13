@@ -14,6 +14,8 @@ async def open_pr(
     spec_path: Path,
     plan_path: Path,
     opener: PrOpener,
+    title: str,
+    body: str,
 ) -> PrOpenOutcome:
     """Open the PR via the injected opener; return the outcome."""
     return await opener.open(
@@ -22,4 +24,6 @@ async def open_pr(
         worktree=worktree,
         spec_path=spec_path,
         plan_path=plan_path,
+        title=title,
+        body=body,
     )

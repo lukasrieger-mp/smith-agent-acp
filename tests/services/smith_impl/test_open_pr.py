@@ -21,6 +21,8 @@ class TestOpenPr:
             spec_path=tmp_path / "spec.md",
             plan_path=tmp_path / "plan.md",
             opener=opener,
+            title="[APP-1234] x",
+            body="body",
         )
         assert result.success is True
         assert result.pr_url == "https://github.com/myorg/repo/pull/99"

@@ -21,6 +21,8 @@ class TestFakePrOpener:
             worktree=Path("/r"),
             spec_path=Path("/r/spec.md"),
             plan_path=Path("/r/plan.md"),
+            title="[APP-1234] x",
+            body="body",
         )
         assert result.success is True
         assert result.pr_url is not None
@@ -33,6 +35,7 @@ class TestFakePrOpener:
         result = await opener.open(
             ticket_key="x", branch="b",
             worktree=Path("/r"), spec_path=Path("/x"), plan_path=Path("/y"),
+            title="t", body="b",
         )
         assert result.pr_url == "https://github.com/myorg/repo/pull/42"
 
@@ -43,6 +46,7 @@ class TestFakePrOpener:
         result = await opener.open(
             ticket_key="x", branch="b",
             worktree=Path("/r"), spec_path=Path("/x"), plan_path=Path("/y"),
+            title="t", body="b",
         )
         assert result.success is False
         assert result.pr_url is None

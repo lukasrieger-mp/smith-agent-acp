@@ -14,9 +14,7 @@ from smith_acp.protocol import (
 from smith_acp.services.smith_impl.enrich import (
     _BriefDraft,  # pyright: ignore[reportPrivateUsage]
 )
-from smith_acp.services.smith_impl.impl_session import (
-    _ImplSessionOutput,  # pyright: ignore[reportPrivateUsage]
-)
+from smith_acp.services.smith_impl.impl_session import ImplSessionOutput
 from smith_acp.services.smith_impl.jira_claimer import FakeJiraClaimer
 from smith_acp.services.smith_impl.plan_session import (
     _PlanSessionOutput,  # pyright: ignore[reportPrivateUsage]
@@ -63,7 +61,12 @@ class TestSmithImplRun:
             ("APP-42", _BriefDraft(body="brief")),
             ("APP-42", _SpecSessionOutput(artifact_path=str(spec_path))),
             ("APP-42", _PlanSessionOutput(artifact_path=str(plan_path))),
-            ("APP-42", _ImplSessionOutput(summary="done", files_edited=["src/foo.py"])),
+            ("APP-42", ImplSessionOutput(
+                summary="done",
+                files_edited=["src/foo.py"],
+                pr_title="[APP-42] done",
+                pr_body="# Summary\n\nbody",
+            )),
         ])
         result = await smith_impl_run(
             input=_input(tmp_path),
@@ -127,7 +130,12 @@ class TestSmithImplRun:
             ("APP-42", _BriefDraft(body="brief")),
             ("APP-42", _SpecSessionOutput(artifact_path=str(spec_path))),
             ("APP-42", _PlanSessionOutput(artifact_path=str(plan_path))),
-            ("APP-42", _ImplSessionOutput(summary="done", files_edited=["src/foo.py"])),
+            ("APP-42", ImplSessionOutput(
+                summary="done",
+                files_edited=["src/foo.py"],
+                pr_title="[APP-42] done",
+                pr_body="# Summary\n\nbody",
+            )),
         ])
         result = await smith_impl_run(
             input=_input(tmp_path),
@@ -139,3 +147,34 @@ class TestSmithImplRun:
         )
         assert result.result == "error"
         assert "no commits" in (result.reason or "")
+
+    @pytest.mark.asyncio
+    async def test_pr_title_and_body_flow_from_impl_session_into_pr_opener(
+        self, tmp_path: Path,
+    ) -> None:
+        spec_path = tmp_path / "repo" / "docs/spec.md"
+        plan_path = tmp_path / "repo" / "docs/plan.md"
+        llm = FakeLlmClient(agentic_session_script=[
+            ("APP-42", _BriefDraft(body="brief")),
+            ("APP-42", _SpecSessionOutput(artifact_path=str(spec_path))),
+            ("APP-42", _PlanSessionOutput(artifact_path=str(plan_path))),
+            ("APP-42", ImplSessionOutput(
+                summary="done",
+                files_edited=["src/foo.py"],
+                pr_title="[APP-42] dark mode toggle",
+                pr_body="## What changed\n- toggle\n## How it was tested\n- ./qc.sh",
+            )),
+        ])
+        opener = FakePrOpener()
+        result = await smith_impl_run(
+            input=_input(tmp_path),
+            llm=llm,
+            anderson_factory=FakeAndersonFactory(),
+            claimer=FakeJiraClaimer(),
+            pr_opener=opener,
+            baseliner=FakeWorktreeBaseliner(),
+        )
+        assert result.result == "success"
+        assert len(opener.calls) == 1
+        assert opener.calls[0].title == "[APP-42] dark mode toggle"
+        assert "## What changed" in opener.calls[0].body

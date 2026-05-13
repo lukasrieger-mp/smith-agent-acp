@@ -102,10 +102,21 @@ exits 0. If the script is missing, skip this step.
 On round >= 2, the user prompt will list Anderson's findings from the
 prior round. Inspect the current worktree state (git diff against the
 baseline), address each finding, re-run the quality gate, and emit a
-fresh `_ImplSessionOutput`.
+fresh `ImplSessionOutput`.
 
-When done, emit a single JSON `_ImplSessionOutput` with a `summary`
-and `files_edited` list. The JSON is the LAST thing you write.
+PR content (required fields in your output):
+  - pr_title: `[<TICKET-KEY>] <one-line summary>` (e.g.
+    "[APP-1234] Add dark mode toggle")
+  - pr_body: markdown with at least these sections:
+      * **JIRA**: reference to the ticket key
+      * **What changed**: bullet list of high-level changes
+      * **How it was tested**: enumerate the commands you ran
+        (e.g. ./quality-check.sh output, specific test invocations)
+      * footer noting Smith generated this draft
+
+When done, emit a single JSON `ImplSessionOutput` with `summary`,
+`files_edited`, `pr_title`, and `pr_body`. The JSON is the LAST thing
+you write.
 """
 
 
@@ -126,10 +137,21 @@ are complete.
 
 On round >= 2, the user prompt will list Anderson's findings from the
 prior round. Inspect the current worktree state (git diff against the
-baseline), address each finding, and emit a fresh `_ImplSessionOutput`.
+baseline), address each finding, and emit a fresh `ImplSessionOutput`.
 
-When done, emit a single JSON `_ImplSessionOutput` with a `summary`
-and `files_edited` list. The JSON is the LAST thing you write.
+PR content (required fields in your output):
+  - pr_title: `[<TICKET-KEY>] <one-line summary>` (e.g.
+    "[APP-1234] Add dark mode toggle")
+  - pr_body: markdown with at least these sections:
+      * **JIRA**: reference to the ticket key
+      * **What changed**: bullet list of high-level changes
+      * **How it was tested**: enumerate the commands you ran
+        (or note that confident-mode skipped the quality gate)
+      * footer noting Smith generated this draft
+
+When done, emit a single JSON `ImplSessionOutput` with `summary`,
+`files_edited`, `pr_title`, and `pr_body`. The JSON is the LAST thing
+you write.
 """
 
 
