@@ -5,12 +5,16 @@ from pathlib import Path
 
 from smith_acp.protocol import (
     DiffReviewInput,
+    FixerReviewInput,
     PlanReviewInput,
+    PrReviewReport,
     SpecReviewInput,
+    ThreadOutcome,
 )
 from smith_acp.services.anderson.prompts import (
     base_anderson_prompt,
     diff_review_prompt,
+    fixer_review_prompt,
     plan_review_prompt,
     spec_review_prompt,
 )
@@ -142,3 +146,56 @@ class TestDiffReviewPrompt:
         )
         _system, user = diff_review_prompt(msg, claude_md=_empty_claude_md())
         assert "git diff" in user
+
+
+def _fixer_review_input(tmp_path: Path) -> FixerReviewInput:
+    return FixerReviewInput(
+        mode="fixer-review",
+        pr_number=42,
+        smith_report=PrReviewReport(
+            thread_outcomes=[
+                ThreadOutcome(thread_id="t1", action="fix", reasoning="null deref"),
+                ThreadOutcome(
+                    thread_id="t2",
+                    action="dismiss-not-applicable",
+                    reasoning="not our code",
+                ),
+            ],
+            files_edited=["src/bar.py"],
+            summary="fixed t1, dismissed t2",
+        ),
+        target_repo=tmp_path,
+        worktree=tmp_path,
+    )
+
+
+class TestFixerReviewPrompt:
+    def test_system_includes_base_anderson_persona(self, tmp_path: Path) -> None:
+        system, _user = fixer_review_prompt(_fixer_review_input(tmp_path))
+        base = base_anderson_prompt()
+        assert base in system
+
+    def test_system_includes_fixer_review_lens(self, tmp_path: Path) -> None:
+        system, _user = fixer_review_prompt(_fixer_review_input(tmp_path))
+        assert "Fixer review mode" in system
+        assert "agree-fix" in system
+        assert "disagree-must-fix" in system
+        assert "overall_concerns" in system
+
+    def test_system_includes_tool_access(self, tmp_path: Path) -> None:
+        system, _user = fixer_review_prompt(_fixer_review_input(tmp_path))
+        assert "Tool access" in system or "tool" in system.lower()
+
+    def test_user_includes_pr_number(self, tmp_path: Path) -> None:
+        _system, user = fixer_review_prompt(_fixer_review_input(tmp_path))
+        assert "42" in user
+
+    def test_user_includes_thread_ids(self, tmp_path: Path) -> None:
+        _system, user = fixer_review_prompt(_fixer_review_input(tmp_path))
+        assert "t1" in user
+        assert "t2" in user
+
+    def test_user_includes_thread_actions(self, tmp_path: Path) -> None:
+        _system, user = fixer_review_prompt(_fixer_review_input(tmp_path))
+        assert "fix" in user
+        assert "dismiss-not-applicable" in user

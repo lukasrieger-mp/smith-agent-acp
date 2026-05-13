@@ -12,7 +12,7 @@ User prompt structure: "Review the X at PATH (round N)."
 """
 from __future__ import annotations
 
-from smith_acp.protocol import DiffReviewInput, PlanReviewInput, SpecReviewInput
+from smith_acp.protocol import DiffReviewInput, FixerReviewInput, PlanReviewInput, SpecReviewInput
 from smith_acp.shared import ClaudeMdContext
 
 
@@ -79,6 +79,56 @@ _DIFF_LENS = (
     "- Untouched related areas: did Smith change one of two call-sites of a refactor?\n"
     "- Security: any secret in committed files? Any new network call?"
 )
+
+
+_FIXER_REVIEW_LENS = (
+    "## Fixer review mode\n\n"
+    "You are reviewing Smith's response to PR review feedback. Smith received "
+    "a list of unresolved review threads, classified each (fix / "
+    "dismiss-not-applicable / dismiss-not-worth-it) with reasoning, and made "
+    "edits in the worktree for the threads classified as 'fix'.\n\n"
+    "For each thread Smith decided on, return ONE validation:\n"
+    "  - 'agree-fix': Smith fixed; the edit is sound\n"
+    "  - 'agree-dismiss': Smith's dismissal reasoning holds\n"
+    "  - 'disagree-must-fix': Smith dismissed but should have fixed\n"
+    "  - 'escalate': needs human attention (irreconcilable disagreement,\n"
+    "    out-of-scope concern, or unclear acceptance criteria)\n\n"
+    "Default to questioning Smith's reasoning. Be specific about what's "
+    "wrong in your `reason` field.\n\n"
+    "Additionally, surface ANY cross-thread observations in `overall_concerns`:\n"
+    "  - the edits introduced regressions not flagged in any single thread\n"
+    "  - Smith missed an obvious refactor that would address several threads\n"
+    "  - patterns of dismissal that suggest Smith is gaming the heuristic\n"
+)
+
+
+def fixer_review_prompt(input: FixerReviewInput) -> tuple[str, str]:
+    """Build (system, user) for an agentic fixer-review session."""
+    system = (
+        f"{base_anderson_prompt()}\n\n{_FIXER_REVIEW_LENS}\n\n{_TOOL_ACCESS}"
+    )
+
+    report = input.smith_report
+    thread_lines: list[str] = []
+    for t in report.thread_outcomes:
+        thread_lines.append(
+            f"  - thread_id={t.thread_id}\n"
+            f"      action: {t.action}\n"
+            f"      reasoning: {t.reasoning}"
+        )
+    files_str = ", ".join(report.files_edited) if report.files_edited else "(none)"
+
+    user = (
+        f"PR #{input.pr_number} — Smith's report on the review feedback.\n\n"
+        f"Summary: {report.summary or '(no summary)'}\n\n"
+        f"Files Smith edited: {files_str}\n\n"
+        f"Per-thread decisions:\n"
+        + "\n".join(thread_lines)
+        + "\n\n"
+        "Validate each decision. Read the worktree and run git diff to see "
+        "what Smith actually changed. Return your FixerReviewOutput."
+    )
+    return system, user
 
 
 def _claude_md_section(claude_md: ClaudeMdContext) -> str:
